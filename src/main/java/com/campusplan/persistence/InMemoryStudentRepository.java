@@ -36,4 +36,10 @@ public class InMemoryStudentRepository implements StudentRepository {
     public void save(Student student) {
         students.put(student.id(), student);
     }
+
+    /** {@inheritDoc} */
+    @Override
+    public void delete(String id) {
+        students.remove(id);
+    }
 }

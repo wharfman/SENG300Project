@@ -35,4 +35,12 @@ public interface StudentRepository {
      * @param student the student to store
      */
     void save(Student student);
+
+    /**
+     * Removes the student, if any is stored. Only used to undo the creation of a record
+     * (FR-08); the application never deletes records otherwise.
+     *
+     * @param id the exact student ID
+     */
+    void delete(String id);
 }

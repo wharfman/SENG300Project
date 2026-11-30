@@ -391,4 +391,41 @@ class JsonDataStoreTest {
         assertTrue(store.isEmpty());
         assertFalse(Files.exists(file()));
     }
+
+    @Test
+    @DisplayName("Given a saved student, availability and event, when each is deleted (to undo its creation), then they are gone after a restart")
+    void deletesRecords() {
+        JsonDataStore store = JsonDataStore.open(file(), CATALOGUE);
+        StudentService students = new StudentService(store.students());
+        students.create("Ada", "ada@example.com");
+        students.create("Grace", "grace@example.com");
+        new AvailabilityService(store.availability(), students, store.events()).add("S002", DAY, LocalTime.of(9, 0), LocalTime.of(10, 0));
+        new EventService(store.events(), students).create(
+                new EventDetails("Meeting", List.of("S001", "S002"), DAY, DAY, 60, Set.of(), 2));
+
+        store.events().delete("E001");
+        store.availability().delete("S002");
+        store.students().delete("S002");
+
+        JsonDataStore reopened = JsonDataStore.open(file(), CATALOGUE);
+        assertEquals(List.of(new Student("S001", "Ada", "ada@example.com")), reopened.students().findAll());
+        assertEquals(List.of(), reopened.availability().findAll());
+        assertEquals(List.of(), reopened.events().findAll());
+    }
+
+    @Test
+    @DisplayName("Given an unknown ID, or a delete whose save fails, when deleting, then the file is not changed and the record is kept")
+    void deleteChangesNothingWhenNothingToRemoveOrSaveFails() throws IOException {
+        JsonDataStore store = JsonDataStore.open(file(), CATALOGUE);
+        Student ada = new StudentService(store.students()).create("Ada", "ada@example.com");
+        byte[] saved = Files.readAllBytes(file());
+        // Any write would now fail.
+        Files.createDirectory(dir.resolve("campusplan.json.tmp"));
+
+        store.students().delete("S099");
+        assertThrows(StorageException.class, () -> store.students().delete(ada.id()));
+
+        assertArrayEquals(saved, Files.readAllBytes(file()));
+        assertEquals(List.of(ada), store.students().findAll());
+    }
 }

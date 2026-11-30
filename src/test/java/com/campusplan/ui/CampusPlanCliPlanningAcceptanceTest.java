@@ -12,6 +12,7 @@ import com.campusplan.application.EventService;
 import com.campusplan.application.RoomService;
 import com.campusplan.application.SeedLoader;
 import com.campusplan.application.StudentService;
+import com.campusplan.application.command.CommandHistory;
 import com.campusplan.application.scheduling.SchedulingService;
 import com.campusplan.persistence.JsonDataStore;
 import com.campusplan.persistence.JsonRoomRepository;
@@ -88,13 +89,14 @@ class CampusPlanCliPlanningAcceptanceTest {
                 store.loadSeed(new ByteArrayInputStream(SEEDS.get(dataset).getBytes(StandardCharsets.UTF_8)));
             }
         };
-        StudentService students = new StudentService(store.students());
+        CommandHistory history = new CommandHistory();
+        StudentService students = new StudentService(store.students(), history);
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         BufferedReader in = new BufferedReader(new StringReader(String.join("\n", lines) + "\n"));
         new CampusPlanCli(students, new RoomService(store.rooms()),
-                new AvailabilityService(store.availability(), students, store.events()),
-                new EventService(store.events(), students),
-                new SchedulingService(store.events(), store.rooms(), store.availability()), seed, in,
+                new AvailabilityService(store.availability(), students, store.events(), history),
+                new EventService(store.events(), students, history),
+                new SchedulingService(store.events(), store.rooms(), store.availability(), history), seed, history, in,
                 new PrintStream(bytes, true, StandardCharsets.UTF_8)).run();
         return bytes.toString(StandardCharsets.UTF_8);
     }

@@ -23,7 +23,7 @@ The brief requires coordination and release duties to rotate between iterations.
 | FR-05 Confirm and cancel | Matthew Hajas | Ethan Bryant |
 | FR-06 Responses | Ethan Bryant | Matthew Hajas |
 | FR-07 Event lists and roster CSV | Matthew Hajas | Gavin Kyle |
-| FR-08 Undo/redo (Command) | Gavin Kyle | Omar Almishri |
+| FR-08 Undo/redo (Command) | Omar Almishri | Gavin Kyle |
 | FR-09 CR-01 Closures and migration | Omar Almishri | Matthew Hajas |
 | FR-10 CR-02 Replacement plans | Ethan Bryant | Gavin Kyle |
 | FR-11 Final integration, user guide | All, led by the P3 release manager | - |
@@ -54,7 +54,7 @@ Priority follows the brief: every baseline FR and both change requests are manda
 | FR-05 | P2 | Must (P2) | Confirm a suggestion with revalidation; cancel with confirmation | A stale suggestion (room taken after the suggestion was shown) is rejected and the stored data is unchanged. Confirming sets SCHEDULED and reserves the room. Cancel asks for confirmation; declining changes nothing; cancelling keeps the record and responses and frees the room; a cancelled event cannot be scheduled again. | Done |
 | FR-06 | P2 | Must (P2) | Record PENDING, ACCEPTED and DECLINED responses | ACCEPTED is rejected without full availability or with an overlapping ACCEPTED event. DECLINED and PENDING release a commitment. An availability edit that would invalidate an ACCEPTED response is rejected and names the affected events. Responses and eligible counts are shown separately. | Done |
 | FR-07 | P2 | Must (P2) | List events by date and status; roster CSV export | The list is filterable by date and status. The export writes UTF-8 CSV with header `student_id,name,email,response`. A name containing a comma, a quote or a line break round-trips through a CSV parser. | Done |
-| FR-08 | P2 | Must (P2) | Undo and redo | 20 successive operations can be undone, then redone. A new mutation after undo clears redo. Failed operations and exports are not recorded. Undoing a confirmation restores DRAFT and frees the room. Saving after undo persists the restored state. | Planned |
+| FR-08 | P2 | Must (P2) | Undo and redo | 20 successive operations can be undone, then redone. A new mutation after undo clears redo. Failed operations and exports are not recorded. Undoing a confirmation restores DRAFT and frees the room. Saving after undo persists the restored state. | Done |
 | FR-09 | P3 | Must (P3) | CR-01 room closures and affected events | Duplicate closures are rejected; overlapping closures behave as their union; removing a closure works. SCHEDULED events overlapping a closure show NEEDS_REPLAN while keeping SCHEDULED status, and the flag clears when the last closure is removed. A retained P2 file loads without edits, keeping all IDs and responses, and is backed up before the first migrated save. | Planned |
 | FR-10 | P3 | Must (P3) | CR-02 preview and confirm replacement plans | Alternatives use the original constraints, exclude the current room and time, and ignore only this event's own reservation. The preview lists the old and new plan, students losing eligibility and responses that would reset. A date or time change resets responses to PENDING; a room-only change keeps them. Cancelling the preview or failing revalidation changes nothing. Undo restores the whole previous plan and history. | Planned |
 | FR-11 | P3 | Must (P3) | Integrated release, clear errors, user guide, repeatable build | A fresh clone builds and passes all tests with `./mvnw verify`. `user_guide.pdf` covers every menu option. `known_issues.csv` lists remaining defects with severity. | Planned |
@@ -175,3 +175,4 @@ Changes agreed at the first P2 meeting are recorded here with the date.
 
 - **22 November 2026:** FR-04 (suggestions) reassigned from Ethan Bryant to Gavin Kyle.
 - **23 November 2026:** FR-05 (confirm and cancel) reassigned from Matthew Hajas to Gavin Kyle.
+- **29 November 2026:** FR-08 (undo and redo) reassigned from Gavin Kyle to Omar Almishri, with Gavin Kyle as reviewer.

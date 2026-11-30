@@ -12,6 +12,7 @@ import com.campusplan.application.RoomService;
 import com.campusplan.application.RosterExportService;
 import com.campusplan.application.SeedLoader;
 import com.campusplan.application.StudentService;
+import com.campusplan.application.command.CommandHistory;
 import com.campusplan.application.scheduling.SchedulingService;
 import com.campusplan.application.scheduling.Suggestion;
 import com.campusplan.application.scheduling.SuggestionResult;
@@ -50,6 +51,9 @@ import java.util.stream.Collectors;
  * <p>Input and output are injected so the CLI can be driven by tests. Rule violations and
  * storage failures are reported as {@code Error: ...} lines and the menu is shown again;
  * they never end the session. Every change is saved by the storage layer as it happens.
+ *
+ * <p>The services record every successful change in the {@link CommandHistory} passed in, which
+ * must be the same one the services were built with; options 19 and 20 undo and redo those changes.
  */
 public class CampusPlanCli {
 
@@ -75,6 +79,8 @@ public class CampusPlanCli {
              16. Cancel scheduled event
              17. Record attendance response
              18. Export event roster
+             19. Undo last change
+             20. Redo last undone change
               0. Quit""";
 
     /** Student workflows. */
@@ -91,6 +97,8 @@ public class CampusPlanCli {
     private final SchedulingService scheduling;
     /** Offers sample data when the application starts empty. */
     private final SeedLoader seed;
+    /** Every change made through the services, for undo and redo. */
+    private final CommandHistory history;
     /** Operator input, read one line per prompt. */
     private final BufferedReader in;
     /** Prompts and results. */
@@ -105,12 +113,13 @@ public class CampusPlanCli {
      * @param events       draft event workflows
      * @param scheduling   scheduling suggestions
      * @param seed         seed data offered at startup; {@link SeedLoader#NONE} to never offer it
+     * @param history      the undo and redo history the services record their changes in
      * @param in           operator input
      * @param out          destination for prompts and results
      */
     public CampusPlanCli(StudentService students, RoomService rooms, AvailabilityService availability,
                          EventService events, SchedulingService scheduling, SeedLoader seed,
-                         BufferedReader in, PrintStream out) {
+                         CommandHistory history, BufferedReader in, PrintStream out) {
         this.students = students;
         this.rooms = rooms;
         this.availability = availability;
@@ -118,6 +127,7 @@ public class CampusPlanCli {
         this.rosterExporter = new RosterExportService(events, students);
         this.scheduling = scheduling;
         this.seed = seed;
+        this.history = history;
         this.in = in;
         this.out = out;
     }
@@ -152,6 +162,8 @@ public class CampusPlanCli {
                     case "16" -> cancelEvent();
                     case "17" -> recordResponse();
                     case "18" -> exportRoster();
+                    case "19" -> out.println("Undone: " + history.undo());
+                    case "20" -> out.println("Redone: " + history.redo());
                     default -> out.println("Unknown option: " + choice);
                 }
             } catch (ValidationException | StorageException e) {

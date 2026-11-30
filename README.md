@@ -42,6 +42,7 @@ The main menu:
 | 16 | Cancel a scheduled event. It shows the event and asks you to type `YES`; anything else leaves it as it was. A cancelled event keeps its responses, frees its room, and can't be scheduled again. |
 | 17 | Record an invitee's attendance response for a scheduled event (PENDING, ACCEPTED or DECLINED). Accepting requires full availability and no overlapping accepted event. Changing a response to PENDING or DECLINED releases the attendance commitment. |
 | 18 | Export an event roster as a UTF-8 CSV file. Enter the event ID and destination filename. Includes student IDs, names, emails and attendance responses. Existing files are not overwritten. |
+| 19-20 | Undo the last change, or redo the last undone change. Every successful change made in this session can be undone, newest first (adding or editing students, availability and events, scheduling and cancelling). Undoing scheduling makes the event a draft again and frees the room. Making a new change after an undo means the undone change can no longer be redone. Exports, viewing and rejected input are not changes, so they are never undone. The result is saved straight away. |
 | 0 | Quit. Everything is already saved. |
 
 Errors are printed as one `Error:` line and the menu is shown again; a rejected action never changes saved data.
@@ -109,7 +110,8 @@ If a save fails, for example because the folder is read-only, the change is not 
 
 ## Known limitations
 
-- **P2 in progress.** Suggestions (FR-04), scheduling and cancelling (FR-05), and event filtering and roster export (FR-07) are complete. Attendance responses (FR-06) are implemented and tested on the feature branch. Undo/redo (FR-08) is pending integration.
+- **P2 in progress.** Suggestions (FR-04), scheduling and cancelling (FR-05), attendance responses (FR-06), event filtering and roster export (FR-07) are complete. Undo and redo (FR-08) are implemented and tested on the feature branch, including recording attendance responses.
+- **Undo history lasts one session.** Closing CampusPlan clears it, although every undo is already saved. Loading sample data at startup can't be undone.
 - **A cancelled event forgets its room and time.** Only scheduled events keep them, so viewing a cancelled event doesn't show where it was going to be.
 - **Rooms are read-only** from the app. They can only be changed by editing the JSON files.
 - **No way to delete students or events.** Physical deletion is out of scope in the brief.
@@ -125,6 +127,7 @@ CampusPlan uses a layered architecture. Each layer is a package under `com.campu
 |---|---|---|---|
 | UI | `ui` | Menu-driven command-line interface | `CampusPlanCli`, `CorruptDataPrompt` |
 | Application | `application` | Use cases and rules that span many records, such as ID assignment, unique emails, invitees existing and protection of accepted attendance commitments when removing availability | `StudentService`, `RoomService`, `AvailabilityService`, `EventService`, `SeedLoader`, `RosterExportService` |
+| Application | `application.command` | Undo and redo of every change (Command pattern) | `Command`, `CommandHistory`, `SaveRecordCommand` |
 | Application | `application.scheduling` | Scheduling suggestions, attendance response validation and participant eligibility: the room and invitee rules (Strategy pattern) and the ranking | `SchedulingService`, `Suggestion`, `SuggestionResult`, `Schedule`, `RoomRule`, `InviteeRule` and the five rule classes |
 | Domain | `domain` | Immutable records that enforce their own rules | `Student`, `Room`, `AvailabilityInterval`, `Availability`, `EventDetails`, `Event`, `ValidationException` |
 | Persistence | `persistence` | Storage interfaces and their implementations | `StudentRepository`, `RoomRepository`, `AvailabilityRepository`, `EventRepository`, the `InMemory*` test repositories, `JsonDataStore`, `JsonRoomRepository`, `StorageException` |
