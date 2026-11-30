@@ -7,6 +7,8 @@
  */
 package com.campusplan.application.scheduling;
 
+import com.campusplan.application.command.CommandHistory;
+import com.campusplan.application.command.SaveRecordCommand;
 import com.campusplan.domain.Availability;
 import com.campusplan.domain.AvailabilityInterval;
 import com.campusplan.domain.Event;
@@ -38,6 +40,9 @@ import java.util.stream.Collectors;
  * and opening hours. Room rules are applied in order and the first failure rejects the
  * candidate for its room. Otherwise each invitee is checked against every invitee rule, and
  * the candidate is rejected for attendance if fewer than the minimum are eligible.
+ *
+ * <p>Scheduling and cancelling go through a {@link CommandHistory}, so they can be undone and
+ * redone (FR-08). The room reservation is part of the event record, so it is restored with it.
  */
 public class SchedulingService {
 
@@ -61,6 +66,9 @@ public class SchedulingService {
     /** Where availability is stored. */
     private final AvailabilityRepository availability;
 
+    /** Runs every change so it can be undone and redone. */
+    private final CommandHistory history;
+
     /**
      * Creates a service over the given storage.
      *
@@ -69,9 +77,23 @@ public class SchedulingService {
      * @param availability availability storage
      */
     public SchedulingService(EventRepository events, RoomRepository rooms, AvailabilityRepository availability) {
+        this(events, rooms, availability, new CommandHistory());
+    }
+
+    /**
+     * Creates a service over the given storage that records its changes in a shared history.
+     *
+     * @param events       event storage
+     * @param rooms        the room catalogue
+     * @param availability availability storage
+     * @param history      undo and redo history shared by every service in the session
+     */
+    public SchedulingService(EventRepository events, RoomRepository rooms, AvailabilityRepository availability,
+                             CommandHistory history) {
         this.events = events;
         this.rooms = rooms;
         this.availability = availability;
+        this.history = history;
     }
 
     /**
@@ -157,7 +179,9 @@ public class SchedulingService {
                     + event.details().inviteeIds().size() + " invitees can attend, fewer than the minimum of "
                     + minimum + ".");
         }
-        events.save(scheduled);
+        history.run(SaveRecordCommand.replace("Schedule event " + event.id() + " " + event.details().title()
+                + " in " + room.id() + " on " + slot.date() + " " + slot.start() + "-" + slot.end(),
+                event, scheduled, events::save));
         return scheduled;
     }
 
@@ -171,8 +195,10 @@ public class SchedulingService {
      * @throws ValidationException if the event is unknown or not SCHEDULED; nothing is changed
      */
     public Event cancel(String eventId) {
-        Event cancelled = find(eventId).cancel();
-        events.save(cancelled);
+        Event event = find(eventId);
+        Event cancelled = event.cancel();
+        history.run(SaveRecordCommand.replace("Cancel event " + event.id() + " " + event.details().title(),
+                event, cancelled, events::save));
         return cancelled;
     }
 

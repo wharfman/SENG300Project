@@ -6,6 +6,8 @@
  */
 package com.campusplan.application;
 
+import com.campusplan.application.command.CommandHistory;
+import com.campusplan.application.command.SaveRecordCommand;
 import com.campusplan.domain.Event;
 import com.campusplan.domain.EventDetails;
 import com.campusplan.domain.ValidationException;
@@ -21,6 +23,7 @@ import java.time.LocalDate;
  * Event operations used by the user interface. Field rules are checked by {@link EventDetails}
  * and draft rules by {@link Event}; this class adds ID generation and the check that every
  * invitee is an existing student. A rejected operation leaves storage unchanged.
+ * Every change goes through a {@link CommandHistory}, so it can be undone and redone (FR-08).
  */
 public class EventService {
 
@@ -30,6 +33,9 @@ public class EventService {
     /** Used to check that every invitee exists. */
     private final StudentService students;
 
+    /** Runs every change so it can be undone and redone. */
+    private final CommandHistory history;
+
     /**
      * Creates a service over the given storage.
      *
@@ -37,8 +43,20 @@ public class EventService {
      * @param students   student lookup
      */
     public EventService(EventRepository repository, StudentService students) {
+        this(repository, students, new CommandHistory());
+    }
+
+    /**
+     * Creates a service over the given storage that records its changes in a shared history.
+     *
+     * @param repository event storage
+     * @param students   student lookup
+     * @param history    undo and redo history shared by every service in the session
+     */
+    public EventService(EventRepository repository, StudentService students, CommandHistory history) {
         this.repository = repository;
         this.students = students;
+        this.history = history;
     }
 
     /**
@@ -51,7 +69,8 @@ public class EventService {
     public Event create(EventDetails details) {
         ensureInviteesExist(details);
         Event event = Event.draft(nextId(), details);
-        repository.save(event);
+        history.run(SaveRecordCommand.create("Create draft event " + event.id() + " " + details.title(),
+                event, repository::save, e -> repository.delete(e.id())));
         return event;
     }
 
@@ -68,7 +87,10 @@ public class EventService {
         Event existing = get(id);
         ensureInviteesExist(details);
         Event updated = existing.withDetails(details);
-        repository.save(updated);
+        if (!updated.equals(existing)) {
+            history.run(SaveRecordCommand.replace("Edit draft event " + updated.id() + " " + details.title(),
+                    existing, updated, repository::save));
+        }
         return updated;
     }
 

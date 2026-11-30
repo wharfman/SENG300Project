@@ -36,4 +36,10 @@ public class InMemoryAvailabilityRepository implements AvailabilityRepository {
     public void save(Availability entry) {
         availability.put(entry.studentId(), entry);
     }
+
+    /** {@inheritDoc} */
+    @Override
+    public void delete(String studentId) {
+        availability.remove(studentId);
+    }
 }

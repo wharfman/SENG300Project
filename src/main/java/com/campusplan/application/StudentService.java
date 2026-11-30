@@ -6,6 +6,8 @@
  */
 package com.campusplan.application;
 
+import com.campusplan.application.command.CommandHistory;
+import com.campusplan.application.command.SaveRecordCommand;
 import com.campusplan.domain.Student;
 import com.campusplan.domain.ValidationException;
 import com.campusplan.persistence.StudentRepository;
@@ -16,11 +18,15 @@ import java.util.Locale;
 /**
  * Student operations used by the user interface. Field rules are checked by {@link Student};
  * this class adds ID generation and email uniqueness. A rejected operation leaves storage unchanged.
+ * Every change goes through a {@link CommandHistory}, so it can be undone and redone (FR-08).
  */
 public class StudentService {
 
     /** Where students are stored. */
     private final StudentRepository repository;
+
+    /** Runs every change so it can be undone and redone. */
+    private final CommandHistory history;
 
     /**
      * Creates a service over the given storage.
@@ -28,7 +34,18 @@ public class StudentService {
      * @param repository student storage
      */
     public StudentService(StudentRepository repository) {
+        this(repository, new CommandHistory());
+    }
+
+    /**
+     * Creates a service over the given storage that records its changes in a shared history.
+     *
+     * @param repository student storage
+     * @param history    undo and redo history shared by every service in the session
+     */
+    public StudentService(StudentRepository repository, CommandHistory history) {
         this.repository = repository;
+        this.history = history;
     }
 
     /**
@@ -42,7 +59,8 @@ public class StudentService {
     public Student create(String name, String email) {
         Student student = new Student(nextId(), name, email);
         ensureEmailUnused(student.email(), student.id());
-        repository.save(student);
+        history.run(SaveRecordCommand.create("Add student " + student.id() + " " + student.name(),
+                student, repository::save, s -> repository.delete(s.id())));
         return student;
     }
 
@@ -60,7 +78,10 @@ public class StudentService {
         Student existing = get(id);
         Student updated = new Student(existing.id(), name, email);
         ensureEmailUnused(updated.email(), updated.id());
-        repository.save(updated);
+        if (!updated.equals(existing)) {
+            history.run(SaveRecordCommand.replace("Edit student " + updated.id() + " " + updated.name(),
+                    existing, updated, repository::save));
+        }
         return updated;
     }
 

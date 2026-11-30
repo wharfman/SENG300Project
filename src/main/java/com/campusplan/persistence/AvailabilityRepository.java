@@ -35,4 +35,12 @@ public interface AvailabilityRepository {
      * @param availability the availability to store
      */
     void save(Availability availability);
+
+    /**
+     * Removes the student's availability, if any is stored. Only used to undo the creation of a record
+     * (FR-08); the application never deletes records otherwise.
+     *
+     * @param studentId the exact student ID
+     */
+    void delete(String studentId);
 }

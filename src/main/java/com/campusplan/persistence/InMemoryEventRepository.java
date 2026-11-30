@@ -36,4 +36,10 @@ public class InMemoryEventRepository implements EventRepository {
     public void save(Event event) {
         events.put(event.id(), event);
     }
+
+    /** {@inheritDoc} */
+    @Override
+    public void delete(String id) {
+        events.remove(id);
+    }
 }

@@ -12,6 +12,7 @@ import com.campusplan.application.EventService;
 import com.campusplan.application.RoomService;
 import com.campusplan.application.SeedLoader;
 import com.campusplan.application.StudentService;
+import com.campusplan.application.command.CommandHistory;
 import com.campusplan.application.scheduling.SchedulingService;
 import com.campusplan.persistence.InMemoryAvailabilityRepository;
 import com.campusplan.persistence.InMemoryEventRepository;
@@ -54,7 +55,8 @@ class CampusPlanCliSuggestionAcceptanceTest {
         BufferedReader in = new BufferedReader(new StringReader(String.join("\n", lines) + "\n"));
         new CampusPlanCli(students, new RoomService(catalogue),
                 new AvailabilityService(availabilityStore, students), new EventService(eventStore, students),
-                new SchedulingService(eventStore, catalogue, availabilityStore), SeedLoader.NONE, in,
+                new SchedulingService(eventStore, catalogue, availabilityStore), SeedLoader.NONE,
+                new CommandHistory(), in,
                 new PrintStream(bytes, true, StandardCharsets.UTF_8)).run();
         return bytes.toString(StandardCharsets.UTF_8);
     }

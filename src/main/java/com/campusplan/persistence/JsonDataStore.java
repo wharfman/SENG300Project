@@ -189,6 +189,11 @@ public class JsonDataStore {
             public void save(Student student) {
                 saveInto(students, student.id(), student);
             }
+
+            @Override
+            public void delete(String id) {
+                deleteFrom(students, id);
+            }
         };
     }
 
@@ -209,6 +214,11 @@ public class JsonDataStore {
             public void save(Availability entry) {
                 saveInto(availability, entry.studentId(), entry);
             }
+
+            @Override
+            public void delete(String studentId) {
+                deleteFrom(availability, studentId);
+            }
         };
     }
 
@@ -228,6 +238,11 @@ public class JsonDataStore {
             @Override
             public void save(Event event) {
                 saveInto(events, event.id(), event);
+            }
+
+            @Override
+            public void delete(String id) {
+                deleteFrom(events, id);
             }
         };
     }
@@ -254,6 +269,29 @@ public class JsonDataStore {
             } else {
                 map.put(key, previous);
             }
+            throw e;
+        }
+    }
+
+    /**
+     * Removes a record and writes the file; on failure the previous contents are restored.
+     *
+     * @param map the collection being changed
+     * @param key the record's key
+     * @param <T> record type
+     * @throws StorageException if the file cannot be written
+     */
+    private <T> void deleteFrom(Map<String, T> map, String key) {
+        if (!map.containsKey(key)) {
+            return; // Nothing to remove, so the file is not rewritten.
+        }
+        // A snapshot puts the record back in its original position if the write fails.
+        Contents previous = snapshot();
+        map.remove(key);
+        try {
+            persist();
+        } catch (StorageException e) {
+            replaceWith(previous);
             throw e;
         }
     }
