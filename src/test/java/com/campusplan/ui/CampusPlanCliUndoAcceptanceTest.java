@@ -2,7 +2,7 @@
  * CampusPlanCliUndoAcceptanceTest.java
  *
  * Acceptance tests for the FR-08 end-user scenarios: undoing and redoing changes through
- * the menu, a new change clearing redo, failed operations and exports staying out of the
+ * the menu, including attendance responses, a new change clearing redo, failed operations and exports staying out of the
  * history, and the restored state surviving a restart. Each session runs the CLI over a
  * real data file in a temporary folder with the seed room catalogue, wired as in Main.
  */
@@ -60,7 +60,7 @@ class CampusPlanCliUndoAcceptanceTest {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         BufferedReader in = new BufferedReader(new StringReader(String.join("\n", lines) + "\n"));
         new CampusPlanCli(students, new RoomService(store.rooms()),
-                new AvailabilityService(store.availability(), students, history),
+                new AvailabilityService(store.availability(), students, store.events(), history),
                 new EventService(store.events(), students, history),
                 new SchedulingService(store.events(), store.rooms(), store.availability(), history),
                 SeedLoader.NONE, history, in, new PrintStream(bytes, true, StandardCharsets.UTF_8)).run();
@@ -249,5 +249,29 @@ class CampusPlanCliUndoAcceptanceTest {
         assertTrue(output.contains("Error: Nothing to redo."));
         assertTrue(output.contains("S016  Student 16 <student16@campus.example>"));
         assertTrue(after(output, "ID:").contains("Status:             DRAFT"));
+    }
+
+    @Test
+    @DisplayName("Given an accepted response that protects availability, when the response is undone, then the availability can be removed and the acceptance can no longer be redone over it")
+    void undoResponseThroughMenu() {
+        String output = session(input(planning(), List.of(
+                "15", "E001", "1",
+                "17", "E001", "S001", "accepted",
+                "8", "S001", DAY, "13:00", "14:00",
+                "19",
+                "8", "S001", DAY, "13:00", "14:00",
+                "20",
+                "19",
+                "17", "E001", "S001", "accepted",
+                "12", "E001",
+                "0")));
+
+        assertTrue(output.contains("Error: Cannot remove availability for student S001; conflicts with accepted events: E001."));
+        assertTrue(output.contains("Undone: Record ACCEPTED for student S001 on event E001 Project meeting"));
+        assertTrue(output.contains("Error: Nothing to redo."));
+        assertTrue(output.contains("Undone: Remove availability for S001 on 2026-11-03 13:00-14:00"));
+        assertTrue(output.contains("Recorded ACCEPTED for student S001 on event E001."));
+        String view = after(output, "ID:");
+        assertTrue(view.contains("Accepted: 1"), view);
     }
 }

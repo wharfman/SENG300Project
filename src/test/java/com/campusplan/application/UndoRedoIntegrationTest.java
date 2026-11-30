@@ -73,7 +73,7 @@ class UndoRedoIntegrationTest {
         store = JsonDataStore.open(file(), CATALOGUE);
         history = new CommandHistory();
         students = new StudentService(store.students(), history);
-        availability = new AvailabilityService(store.availability(), students, history);
+        availability = new AvailabilityService(store.availability(), students, store.events(), history);
         events = new EventService(store.events(), students, history);
     }
 

@@ -144,6 +144,39 @@ public record Event(String id, EventDetails details, EventStatus status,
     }
 
     /**
+     * Returns a copy of this scheduled event with an updated attendance response.
+     * All other responses and event details are preserved.
+     *
+     * @param studentId the invitee whose response is being updated
+     * @param response  the new attendance response
+     * @return the updated event, with the same ID
+     * @throws ValidationException if the event is not scheduled,
+     *                             the student is not an invitee,
+     *                             or the response is missing
+     */
+    public Event withResponse(String studentId, AttendanceResponse response) {
+        if (status != EventStatus.SCHEDULED) {
+            throw new ValidationException(
+                    "Only SCHEDULED events can have responses updated; event "
+                            + id + " is " + status + ".");
+        }
+
+        if (studentId == null || !responses.containsKey(studentId)) {
+            throw new ValidationException(
+                    "Student " + studentId + " is not an invitee of event " + id + ".");
+        }
+
+        if (response == null) {
+            throw new ValidationException("Attendance response is required.");
+        }
+
+        Map<String, AttendanceResponse> updated = new LinkedHashMap<>(responses);
+        updated.put(studentId, response);
+
+        return new Event(id, details, status, updated, roomId, slot);
+    }
+
+    /**
      * Builds a PENDING response for every invitee.
      *
      * @param details the planning fields

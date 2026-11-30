@@ -16,6 +16,7 @@ import com.campusplan.application.command.CommandHistory;
 import com.campusplan.application.scheduling.SchedulingService;
 import com.campusplan.application.scheduling.Suggestion;
 import com.campusplan.application.scheduling.SuggestionResult;
+import com.campusplan.domain.AttendanceResponse;
 import com.campusplan.domain.AvailabilityInterval;
 import com.campusplan.domain.Event;
 import com.campusplan.domain.EventDetails;
@@ -76,6 +77,7 @@ public class CampusPlanCli {
              14. Suggest times for event
              15. Schedule event from a suggestion
              16. Cancel scheduled event
+             17. Record attendance response
              18. Export event roster
              19. Undo last change
              20. Redo last undone change
@@ -158,6 +160,7 @@ public class CampusPlanCli {
                     case "14" -> showSuggestions(events.get(promptOrEmpty("Event ID")));
                     case "15" -> scheduleEvent();
                     case "16" -> cancelEvent();
+                    case "17" -> recordResponse();
                     case "18" -> exportRoster();
                     case "19" -> out.println("Undone: " + history.undo());
                     case "20" -> out.println("Redone: " + history.redo());
@@ -337,6 +340,30 @@ public class CampusPlanCli {
         out.println("Duration:           " + d.durationMinutes() + " minutes");
         out.println("Required features:  " + formatFeatures(d.requiredFeatures()));
         out.println("Minimum attendance: " + d.minimumAttendance() + " of " + d.inviteeIds().size());
+        if (event.status() == EventStatus.SCHEDULED) {
+            out.println("Eligible participants: "
+                    + scheduling.eligibleCount(event.id())
+                    + " of " + d.inviteeIds().size());
+        } else {
+            out.println("Eligible participants: N/A");
+        }
+
+        long accepted = event.responses().values().stream()
+                .filter(response -> response == AttendanceResponse.ACCEPTED)
+                .count();
+
+        long pending = event.responses().values().stream()
+                .filter(response -> response == AttendanceResponse.PENDING)
+                .count();
+
+        long declined = event.responses().values().stream()
+                .filter(response -> response == AttendanceResponse.DECLINED)
+                .count();
+
+        out.println("Accepted: " + accepted);
+        out.println("Pending:  " + pending);
+        out.println("Declined: " + declined);
+
         out.println("Invitees:");
         event.responses().forEach((id, response) ->
                 out.printf("  %-5s %-30s %s%n", id, students.get(id).name(), response));
@@ -468,6 +495,33 @@ public class CampusPlanCli {
         }
         Event cancelled = scheduling.cancel(event.id());
         out.println("Cancelled " + cancelled.id() + " " + cancelled.details().title() + "; " + event.roomId() + " is free again.");
+    }
+
+    /**
+     * Prompts for an event, invitee and attendance response,
+     * then records the response through the scheduling service.
+     */
+    private void recordResponse() {
+        String eventId = promptOrEmpty("Event ID");
+        String studentId = promptOrEmpty("Student ID");
+        String input = promptOrEmpty(
+                "Response (PENDING, ACCEPTED, DECLINED)");
+
+        AttendanceResponse response;
+
+        try {
+            response = AttendanceResponse.valueOf(
+                    input.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw new ValidationException(
+                    "Invalid attendance response. Use PENDING, ACCEPTED or DECLINED.");
+        }
+
+        Event updated = scheduling.recordResponse(
+                eventId, studentId, response);
+
+        out.println("Recorded " + response + " for student "
+                + studentId + " on event " + updated.id() + ".");
     }
 
     /**

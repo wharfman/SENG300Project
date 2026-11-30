@@ -9,7 +9,7 @@ CampusPlan has four layers, one package each under `com.campusplan`. Dependencie
 | Layer | Package | Responsibility | May depend on |
 |---|---|---|---|
 | Presentation | `ui` | Read operator input, print results and `Error:` lines | `application`, `domain` |
-| Application | `application`, `application.scheduling` | Use-case operations and rules that span several records (unique emails, invitees exist, ID generation, sorting, scheduling suggestions, event filtering and roster export) | `persistence` interfaces, `domain` |
+| Application | `application`, `application.scheduling` | Use-case operations and rules that span several records (unique emails, invitees exist, ID generation, sorting, scheduling suggestions, attendance validation, participant eligibility, availability protection, event filtering and roster export) | `persistence` interfaces, `domain` |
 | Domain | `domain` | Immutable records that validate themselves (field limits, interval and merge rules, draft rules) | nothing |
 | Persistence | `persistence` | Repository interfaces, in-memory test implementations, and the JSON file store | `domain` |
 
@@ -65,6 +65,8 @@ classDiagram
             +suggest(eventId) SuggestionResult
             +confirm(eventId, chosen) Event
             +cancel(eventId) Event
+            +recordResponse(eventId, studentId, response) Event
+            +eligibleCount(eventId) int
         }
         class SuggestionResult {
             <<record>>
@@ -142,6 +144,7 @@ classDiagram
             +withDetails(details) Event
             +schedule(roomId, slot) Event
             +cancel() Event
+            +withResponse(studentId, response) Event
         }
         class EventStatus {
             <<enumeration>>
@@ -221,6 +224,7 @@ classDiagram
     StudentService --> StudentRepository
     RoomService --> RoomRepository
     AvailabilityService --> AvailabilityRepository
+    AvailabilityService --> EventRepository : accepted commitments
     AvailabilityService --> StudentService : student exists
     EventService --> EventRepository
     EventService --> StudentService : invitees exist
@@ -264,7 +268,7 @@ The application uses two unchecked exception types for validation and storage er
 
 | Exception | Thrown by | Meaning | Handled by |
 |---|---|---|---|
-| `ValidationException` (domain) | Domain record constructors, `Availability.without`, `Event.withDetails`, `Event.schedule`, `Event.cancel`, services | Input breaks a rule, or an ID does not exist | `CampusPlanCli` prints `Error: <message>` and shows the menu again. Nothing was stored. |
+| `ValidationException` (domain) | Domain record constructors, `Availability.without`, `Event.withDetails`, `Event.schedule`, `Event.cancel`, `Event.withResponse`, services | Input breaks a rule, or an ID does not exist | `CampusPlanCli` prints `Error: <message>` and shows the menu again. Nothing was stored. |
 | `StorageException` (persistence) | `JsonDataStore`, `JsonRoomRepository` | A file is missing, corrupt, or could not be written | At startup, `Main` exits for a bad catalogue, or asks `CorruptDataPrompt` about a bad data file. During a session, `CampusPlanCli` prints `Error: <message>`; the store has already undone the change in memory. |
 | `IOException` (Java standard library) | `RosterExportService` | The destination file already exists or the CSV file could not be written | `CampusPlanCli` prints an export error and shows the menu again. Application records remain unchanged. |
 | `InvalidPathException` (Java standard library) | `Path.of` | The supplied export destination is not a valid path | `CampusPlanCli` prints `Error: Invalid destination path.` and shows the menu again. |
@@ -330,11 +334,11 @@ The common rules for every operation:
 - a duration outside 30–180 minutes or not in 30-minute steps;
 - a minimum attendance outside 2 to the invitee count.
 
-`AvailabilityService` (also delivered) follows the same pattern: `add`, `remove`, `get` and `isAvailable` each take a student ID, a date, a start time and an end time. `add` and `remove` return the student's merged intervals after the change.
+`AvailabilityService` (also delivered) follows the same pattern: `add`, `remove` and `isAvailable` take a student ID, a date, a start time and an end time. `get` takes a student ID. `add` and `remove` return the student's merged intervals after the change. For FR-06, the service also uses `EventRepository` to check accepted scheduled events before saving an availability removal. If the removal would invalidate an accepted commitment, it throws `ValidationException` identifying the conflicting event IDs and leaves availability unchanged.
 
-### 2.2 Scheduling (FR-04 and FR-05 delivered; FR-06 agreed for P2)
+### 2.2 Scheduling and attendance responses (FR-04, FR-05 and FR-06 delivered)
 
-`SchedulingService`, `Suggestion` and `SuggestionResult` are in `application.scheduling`. `suggest`, `confirm` and `cancel` are written. `respond` is what we agreed for FR-06.
+`SchedulingService`, `Suggestion` and `SuggestionResult` are in `application.scheduling`. `suggest`, `confirm`, `cancel`, `recordResponse` and `eligibleCount` are implemented.
 
 ```java
 public record Suggestion(String roomId, AvailabilityInterval slot,
@@ -346,7 +350,8 @@ public class SchedulingService {
     SuggestionResult suggest(String eventId);
     Event confirm(String eventId, Suggestion chosen);
     Event cancel(String eventId);
-    Event respond(String eventId, String studentId, AttendanceResponse response);
+    Event recordResponse(String eventId, String studentId, AttendanceResponse response);
+    int eligibleCount(String eventId);
 }
 ```
 
@@ -355,11 +360,18 @@ public class SchedulingService {
 | `suggest` (delivered) | ID of a `DRAFT` event | A candidate is one room and one start on a 30-minute boundary in the date window, ending by 22:00. Up to 5 valid candidates, ranked by eligible count (highest first), then date and time, then fewest unused seats (room capacity minus invitees), then room ID. Both rejection counts are always set; a candidate that fails a room rule counts only as a room rejection, so the counts never overlap. If none qualify, `top` is empty. | `No event with ID E404.`; `Only DRAFT events can get suggestions; event E001 is SCHEDULED.` The result is read-only and reserves nothing. |
 | `confirm` (delivered) | Event ID and a suggestion previously returned (only its room and time are used) | Event with status `SCHEDULED` and its room and time, saved in one write. Saving it is what reserves the room, because the room-free rule counts every `SCHEDULED` event. Responses are not changed; nobody is accepted automatically. | Checked in this order, and nothing is saved if any fails: the event exists and is a `DRAFT` (`Event E001 is CANCELLED and cannot be scheduled again.`); the room exists; the time fits the event's window and duration; then every room rule and the minimum attendance are checked again against the current data (`That suggestion is no longer valid: room booked for E101 at 13:30-14:30.`, `... only 2 of 4 invitees can attend, fewer than the minimum of 3.`). |
 | `cancel` (delivered) | ID of a `SCHEDULED` event | Event with status `CANCELLED`, responses and planning fields kept, room and time cleared, which releases the room and any accepted time | `Only SCHEDULED events can be cancelled; event E001 is DRAFT.` The CLI checks this and then asks the organizer to type `YES` before calling `cancel`. |
-| `respond` | Event ID, student ID, response | Event with the updated response | `ACCEPTED` when the student lacks full availability or has accepted an overlapping scheduled event; student is not an invitee |
+| `recordResponse` (delivered) | Event ID, student ID, attendance response | Updated scheduled event with the new response, saved after validation. PENDING and DECLINED release any accepted commitment. | Unknown event; event is not SCHEDULED; student is not an invitee; missing response; ACCEPTED when the student lacks full availability or has accepted another overlapping scheduled event. |
+| `eligibleCount` (delivered) | ID of a SCHEDULED event | Number of invitees who satisfy the availability and accepted-event conflict rules, independently of their response to this event. Read-only. | Unknown event; event is not SCHEDULED. |
 
-**Data ownership:** `SchedulingService` is built from the `EventRepository`, `RoomRepository` and `AvailabilityRepository`. `suggest` only reads them, through a read-only `Schedule` snapshot of the events and availability. `confirm` and `cancel` (and the planned `respond`) write events only through `EventRepository.save`, once per operation, after every check has passed. `Suggestion` and `SuggestionResult` are immutable records owned by the caller; the CLI looks up student and room names for display.
+**Data ownership:** `SchedulingService` is built from the `EventRepository`, `RoomRepository` and `AvailabilityRepository`. `suggest` and `eligibleCount` only read them, through a read-only `Schedule` snapshot of the events and availability. `confirm`, `cancel` and `recordResponse` write events only through `EventRepository.save`, once per operation, after every check has passed. `Suggestion` and `SuggestionResult` are immutable records owned by the caller; the CLI looks up student and room names for display.
 
 `Event` has nullable fields `roomId` and `slot` (an `AvailabilityInterval` holding the date, start and end), which are set only when the status is `SCHEDULED`. They were added for FR-04 so the rules could check scheduled events, and FR-05 saves them in data file format version 2 (section 1.4). `Event.schedule` and `Event.cancel` make the two status changes, so the rule that only a draft can be scheduled and only a scheduled event can be cancelled lives in one place.
+
+`Event.withResponse` creates a new immutable event with the updated response while preserving its planning fields, status, room and time. It validates the event status, invitee ID and response.
+
+For acceptance validation and eligibility calculation, `SchedulingService` reuses `AvailabilityRule` and `NoConflictRule` with a snapshot that excludes the event being evaluated. This prevents an existing accepted response from conflicting with itself. Eligibility is calculated from current availability and other accepted commitments, not from the number of accepted responses.
+
+The CLI records responses through menu option 17 and displays eligibility and response totals through option 12. Eligibility is shown as N/A for draft and cancelled events. Recording a response can be undone and redone (FR-08, section 2.4); undo restores the invitee's previous response.
 
 ### 2.3 Storage (delivered in P1)
 
@@ -395,9 +407,10 @@ public class CommandHistory {
 
 | Rule | Contract |
 |---|---|
-| Successful mutations | Every successful create, edit, availability change, confirmation and cancellation goes through `CommandHistory.run`. The services do this themselves, so the CLI cannot forget a route. Recording responses (FR-06) is added the same way when FR-06 is merged. |
+| Successful mutations | Every successful create, edit, availability change, confirmation, cancellation and attendance response goes through `CommandHistory.run`. The services do this themselves, so the CLI cannot forget a route. |
+| Attendance commitments (FR-06) | Undo and redo restore saved records directly and do not re-run the FR-06 checks. The data stays consistent because every change is in the history and undo is last-in-first-out: to undo an availability change that an acceptance relied on, the later acceptance must be undone first, and a new change after an undo clears redo, so an acceptance cannot be redone over availability that was removed after it was undone. |
 | Wiring | `Main` creates one `CommandHistory` and passes it to `StudentService`, `AvailabilityService`, `EventService`, `SchedulingService` and `CampusPlanCli`. Each service also has a constructor without a history (it then makes its own), which the unit tests use. |
-| Changes that change nothing | Editing a student or draft to the same values, or adding availability that is already covered, saves nothing and is not recorded, so undo never "undoes" a no-op. |
+| Changes that change nothing | Editing a student or draft to the same values, adding availability that is already covered, or recording the response an invitee already has, saves nothing and is not recorded, so undo never "undoes" a no-op. |
 | Failed operations and exports | A command that throws is not added to history. Exports, seed loading and read-only operations never enter history. |
 | Capacity | No limit within a session, so at least 20 operations can always be undone. Commands only hold references to immutable records. |
 | New mutation after undo | Clears the redo stack. |
@@ -504,7 +517,7 @@ classDiagram
 | Not needed yet | The planned `CompositeCommand` was not built, because every current user action changes exactly one record. It will be added when a single action changes several records (CR-02 replacement plans in P3). |
 | Tests | `CommandHistoryTest`: undo and redo order, new mutation clears redo, 25 operations undone and redone, failed command not recorded, nothing to undo or redo, failed undo or redo can be retried. `UndoRedoIntegrationTest`: every student, availability and event change undone and redone over a real data file, 20 mixed operations back to empty and forward again, the restored state reloaded after a restart, a failed undo save. `ScheduleUndoTest`: undoing a confirmation restores DRAFT and frees the room, redo, a new booking clearing redo, undoing a cancellation. `CampusPlanCliUndoAcceptanceTest`: the same scenarios through options 19 and 20, including exports and rejected input staying out of the history. |
 
-### 3.2 Strategy: scheduling candidate rules (delivered for FR-04)
+### 3.2 Strategy: scheduling and attendance rules (delivered for FR-04, reused for FR-06)
 
 **Problem.** FR-04 needs every rejected candidate, and every ineligible invitee, to be explained ("room holds 5, event invites 6", "not available 13:00-15:00", "already accepted E002"). Room failures must be counted before attendance failures. CR-01 in P3 will add room closures as a new reason. Writing all the checks in one long method would mix the rules with the ranking and make each new rule an edit to that method.
 
@@ -534,6 +547,8 @@ classDiagram
         -ROOM_RULES$ List~RoomRule~
         -INVITEE_RULES$ List~InviteeRule~
         +suggest(eventId) SuggestionResult
+        +recordResponse(eventId, studentId, response) Event
+        +eligibleCount(eventId) int
     }
     RoomRule ..> Schedule : reads
     InviteeRule ..> Schedule : reads
@@ -549,11 +564,11 @@ classDiagram
 | Item | Detail |
 |---|---|
 | Participants | `RoomRule` and `InviteeRule` (strategy interfaces); concrete rules `CapacityRule`, `FeatureRule`, `RoomFreeRule`, `AvailabilityRule`, `NoConflictRule`; `Schedule` (read-only snapshot of existing events and availability that the rules check against); `SchedulingService` (context). Files: `application/scheduling/*.java`. |
-| Collaboration | For each candidate, `SchedulingService` applies the room rules in the order capacity, features, room free. The first failure rejects the candidate for its room. If the room passes, it applies every invitee rule to each invitee to build the eligible list and the ineligible reasons (an invitee who fails both rules gets both reasons, joined by `; `), then ranks the valid candidates. |
-| Benefits | Each rule is small and unit-tested on its own, including boundary cases. The reasons shown to the organizer come straight from the rules. CR-01 adds a `ClosureRule` without changing the ranking code. The order of the list fixes the "room failures first" counting rule. |
+| Collaboration | For each candidate, `SchedulingService` applies the room rules in the order capacity, features, room free. The first failure rejects the candidate for its room. If the room passes, it applies every invitee rule to each invitee to build the eligible list and the ineligible reasons (an invitee who fails both rules gets both reasons, joined by `; `), then ranks the valid candidates. FR-06 reuses the invitee rules to validate accepted responses and calculate current eligibility, excluding the event being evaluated from the snapshot. |
+| Benefits | Each rule is small and unit-tested on its own, including boundary cases. The reasons shown to the organizer come straight from the rules. CR-01 adds a `ClosureRule` without changing the ranking code. The order of the list fixes the "room failures first" counting rule. Reusing the invitee rules also keeps attendance validation consistent with scheduling suggestions without duplicating the availability and conflict logic. |
 | Costs | Five or six small classes instead of one method, and an extra layer to follow when reading `suggest`. Rules must not depend on each other. |
 | Simpler alternative | One `suggest` method with an if-chain per rule. It's fine for a fixed rule set, but every new rule (closures in P3) edits the most complex method, and the reasons have to be built by hand in several places. |
-| Tests | One test class per rule with boundary values: `CapacityRuleTest` (capacity equal to invitees, one short), `FeatureRuleTest`, `RoomFreeRuleTest` (adjacent 12:00-13:00 and 14:00-15:00 allowed, four kinds of overlap rejected), `AvailabilityRuleTest`, `NoConflictRuleTest` (adjacent accepted event allowed; PENDING and DECLINED ignored). `SchedulingServiceTest` covers the brief's acceptance table: five of six eligible, minimum six, room too small, adjacent reservations, accepted elsewhere, the tie-break order and 10 repeated searches, plus opening-hour boundaries and the no-result counts. `CampusPlanCliSuggestionAcceptanceTest` checks the explanation printed by the CLI. |
+| Tests | One test class per rule with boundary values: `CapacityRuleTest` (capacity equal to invitees, one short), `FeatureRuleTest`, `RoomFreeRuleTest` (adjacent 12:00-13:00 and 14:00-15:00 allowed, four kinds of overlap rejected), `AvailabilityRuleTest`, `NoConflictRuleTest` (adjacent accepted event allowed; PENDING and DECLINED ignored). `SchedulingServiceTest` covers the brief's acceptance table: five of six eligible, minimum six, room too small, adjacent reservations, accepted elsewhere, the tie-break order and 10 repeated searches, plus opening-hour boundaries and the no-result counts. `CampusPlanCliSuggestionAcceptanceTest` checks the explanation printed by the CLI. FR-06 extends `SchedulingServiceTest` with response validation, overlapping commitments, adjacent events, commitment release and eligibility calculation tests. |
 
 ### 3.3 Patterns already in the P1 code
 
@@ -593,7 +608,7 @@ classDiagram
 | **Alternatives** | 1. Memento: copy the whole store before each change. It's simple and always correct, but it costs memory and time for every change and has no description to show ("Undo: add student S013"). 2. Inverse operations written by hand per feature (for example delete for add). This needs a reverse for every operation, and some changes have none, because physical deletion is out of scope. 3. Command objects that keep the immutable before and after records, with a composite for multi-record changes (chosen). |
 | **Decision** | Use a `Command` interface (`execute`, `undo`, `describe`) and a `CommandHistory` with undo and redo stacks, as specified in section 2.4. Undo saves the `before` records through the same repositories, so the file is updated. A `CompositeCommand` groups the steps of one user action, for example scheduling an event and reserving its room, and undoes them in reverse order. |
 | **Consequences** | Each mutation needs a command, which is more classes. Because records are immutable, a command only keeps references, so 20+ operations cost almost no memory. Undo goes through the normal save path, so a failed save during undo is reported like any other storage error. |
-| **Validation evidence** | `CommandHistoryTest` (undo after create, redo after undo, mutation clears redo, 25 operations, failed command not recorded), `UndoRedoIntegrationTest#undoesAndRedoesTwentyMixedOperations` and `#savingAfterUndoPersistsRestoredState`, `ScheduleUndoTest#undoConfirmationRestoresDraftAndFreesRoom`, and `CampusPlanCliUndoAcceptanceTest`. All 348 tests passed on `feat/FR-08` on 2026-11-29; the `application.command` package has 100% line and branch coverage. The composite command was deferred, since no current action changes more than one record (section 3.1). |
+| **Validation evidence** | `CommandHistoryTest` (undo after create, redo after undo, mutation clears redo, 25 operations, failed command not recorded), `UndoRedoIntegrationTest#undoesAndRedoesTwentyMixedOperations` and `#savingAfterUndoPersistsRestoredState`, `ScheduleUndoTest#undoConfirmationRestoresDraftAndFreesRoom` and `#undoAndRedoResponse`, and `CampusPlanCliUndoAcceptanceTest` (including `#undoResponseThroughMenu`, which checks FR-06's availability protection after an undo). All 395 tests passed on `feat/FR-08` after merging FR-06 from `main` on 2026-11-29; the `application.command` package has 100% line and branch coverage. The composite command was deferred, since no current action changes more than one record (section 3.1). |
 
 ### ADR-004: Keep event filtering and roster export in the application layer
 
@@ -605,3 +620,14 @@ classDiagram
 | **Decision** | Add an overloaded `EventService.list(date, status)` method and a separate `RosterExportService` that uses the existing event and student services. Scheduled events are filtered by their actual scheduled date, while drafts and cancelled events use their inclusive planning window. Export uses UTF-8 encoding and creates a new file without overwriting existing files. |
 | **Consequences** | The CLI remains responsible for input parsing and displaying results or errors. Filtering and export can be tested independently of the UI. The separate export service adds one class but avoids mixing CSV formatting with event management. Export does not change stored application data and must be excluded from undo and redo history. A failed write after file creation may leave an incomplete CSV file, but does not modify application records. |
 | **Validation evidence** | Eight new filtering unit tests in `EventServiceTest`, ten unit tests in `RosterExportServiceTest`, and eleven new CLI acceptance tests in `CampusPlanCliPlanningAcceptanceTest`. All 311 tests passed on the FR-07 feature branch on 2026-11-27. Manual verification covered event filtering, event details, CSV export, opening the CSV in Excel and rejection of an existing destination file. Implementation: issue #8, commits `b031e6e` and `80bbbfe`. |
+
+### ADR-005: Reuse scheduling rules for attendance validation
+
+| | |
+|---|---|
+| **Status** | Accepted (P2, FR-06) |
+| **Context** | FR-06 requires attendance responses, prevention of overlapping accepted commitments, protection of accepted availability and separate eligibility and response counts. FR-04 already provides availability and accepted-event conflict rules through the Strategy pattern. |
+| **Alternatives** | 1. Implement attendance validation separately in `EventService`. This keeps event operations together but duplicates scheduling rules. 2. Introduce a separate attendance service. This separates responsibilities but requires additional coordination with the existing scheduling service. 3. Extend `SchedulingService` and reuse its existing invitee rules (chosen). |
+| **Decision** | Add `recordResponse` and `eligibleCount` to `SchedulingService`, reusing `AvailabilityRule` and `NoConflictRule` with the current event excluded from the snapshot. Add `Event.withResponse` to create immutable updated events. Extend `AvailabilityService` with an `EventRepository` dependency to validate proposed availability removals against accepted scheduled events before saving. |
+| **Consequences** | Scheduling suggestions and attendance validation use consistent eligibility rules. No new persistence format or repository interface is required. Availability removal now depends on event records, and `SchedulingService` has additional responsibilities. Failed validation leaves stored records unchanged. Eligibility is calculated when requested rather than stored separately. |
+| **Validation evidence** | 42 new tests across `EventTest`, `SchedulingServiceTest`, `AvailabilityServiceTest` and `CampusPlanCliSchedulingAcceptanceTest`. All 353 tests passed on the FR-06 feature branch on 2026-11-29. Manual verification covered response changes, eligibility recalculation, commitment release, availability removal, persistence after restart and CSV export compatibility. Implementation: issue #10, commit `a7632c1`. |

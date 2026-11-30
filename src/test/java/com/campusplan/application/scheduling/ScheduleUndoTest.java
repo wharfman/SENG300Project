@@ -1,8 +1,8 @@
 /*
  * ScheduleUndoTest.java
  *
- * Unit tests for undoing and redoing scheduling and cancelling (FR-08): the event and its
- * room reservation are restored together.
+ * Unit tests for undoing and redoing scheduling, cancelling and attendance responses (FR-08):
+ * the event and its room reservation are restored together.
  */
 package com.campusplan.application.scheduling;
 
@@ -28,12 +28,16 @@ import static com.campusplan.application.scheduling.SchedulingFixtures.scheduled
 import static com.campusplan.application.scheduling.SchedulingFixtures.slot;
 import static com.campusplan.domain.AttendanceResponse.ACCEPTED;
 import static com.campusplan.domain.AttendanceResponse.DECLINED;
+import static com.campusplan.domain.AttendanceResponse.PENDING;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-/** Undo and redo of {@link SchedulingService#confirm} and {@link SchedulingService#cancel}. */
+/**
+ * Undo and redo of {@link SchedulingService#confirm}, {@link SchedulingService#cancel} and
+ * {@link SchedulingService#recordResponse}.
+ */
 class ScheduleUndoTest {
 
     /** Event storage shared by the service and the test. */
@@ -143,5 +147,60 @@ class ScheduleUndoTest {
 
         assertEquals("Schedule event E001 Project meeting in R01 on 2026-11-03 13:00-14:00", history.undo());
         assertFalse(history.canUndo());
+    }
+
+    @Test
+    @DisplayName("Given a recorded acceptance, when it is undone and redone, then the response goes back to PENDING and then to ACCEPTED")
+    void undoAndRedoResponse() {
+        scheduleBest("E001");
+        service.recordResponse("E001", "S001", ACCEPTED);
+
+        assertEquals("Record ACCEPTED for student S001 on event E001 Project meeting", history.undo());
+        assertEquals(PENDING, events.findById("E001").orElseThrow().responses().get("S001"));
+
+        assertEquals("Record ACCEPTED for student S001 on event E001 Project meeting", history.redo());
+        Event redone = events.findById("E001").orElseThrow();
+        assertEquals(ACCEPTED, redone.responses().get("S001"));
+        assertEquals(PENDING, redone.responses().get("S002"));
+        assertEquals(EventStatus.SCHEDULED, redone.status());
+    }
+
+    @Test
+    @DisplayName("Given a changed response, when it is undone, then the earlier response is restored rather than PENDING")
+    void undoChangedResponseRestoresEarlierResponse() {
+        scheduleBest("E001");
+        service.recordResponse("E001", "S001", ACCEPTED);
+        service.recordResponse("E001", "S001", DECLINED);
+
+        assertEquals("Record DECLINED for student S001 on event E001 Project meeting", history.undo());
+
+        assertEquals(ACCEPTED, events.findById("E001").orElseThrow().responses().get("S001"));
+    }
+
+    @Test
+    @DisplayName("Given a response the invitee already has, or a rejected acceptance, when it is recorded, then nothing enters the history")
+    void unchangedOrRejectedResponseIsNotRecorded() {
+        scheduleBest("E001");
+        availability.save(new Availability("S002", List.of(slot("15:00", "16:00"))));
+
+        service.recordResponse("E001", "S001", PENDING);
+        assertThrows(ValidationException.class, () -> service.recordResponse("E001", "S002", ACCEPTED));
+        assertThrows(ValidationException.class, () -> service.recordResponse("E001", "S003", ACCEPTED));
+
+        assertEquals("Schedule event E001 Project meeting in R01 on 2026-11-03 13:00-14:00", history.undo());
+        assertFalse(history.canUndo());
+    }
+
+    @Test
+    @DisplayName("Given an accepted response on a scheduled event, when both are undone, then the response is undone first and the event is a DRAFT with PENDING responses")
+    void undoResponseThenScheduling() {
+        Event draft = events.findById("E001").orElseThrow();
+        scheduleBest("E001");
+        service.recordResponse("E001", "S002", ACCEPTED);
+
+        history.undo();
+        assertEquals("Schedule event E001 Project meeting in R01 on 2026-11-03 13:00-14:00", history.undo());
+
+        assertEquals(draft, events.findById("E001").orElseThrow());
     }
 }

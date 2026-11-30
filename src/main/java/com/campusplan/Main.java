@@ -81,7 +81,7 @@ public final class Main {
         StudentService students = new StudentService(store.students(), history);
         new CampusPlanCli(students,
                 new RoomService(store.rooms()),
-                new AvailabilityService(store.availability(), students, history),
+                new AvailabilityService(store.availability(), students, store.events(), history),
                 new EventService(store.events(), students, history),
                 new SchedulingService(store.events(), store.rooms(), store.availability(), history),
                 seedLoader(store), history, in, System.out).run();

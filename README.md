@@ -1,6 +1,6 @@
 # CampusPlan SENG 300 Project
 
-CampusPlan is a menu-driven command-line application that helps a student society organizer plan study sessions, meetings and workshops. In release P1 the organizer can manage students, browse and filter the room catalogue, record each student's availability, and create and edit draft events. So far in P2, the organizer can also get the top five rooms and times for a draft event, with who can and can't attend, schedule the event in one of them, and cancel a scheduled event. The organizer can also filter events by date and status, view event details, and export event rosters as CSV files. All data is saved to a local JSON file after every change.
+CampusPlan is a menu-driven command-line application that helps a student society organizer plan study sessions, meetings and workshops. In release P1 the organizer can manage students, browse and filter the room catalogue, record each student's availability, and create and edit draft events. So far in P2, the organizer can also get the top five rooms and times for a draft event, with who can and can't attend, schedule the event in one of them, and cancel a scheduled event. The organizer can record attendance responses, view eligible participant counts separately from attendance responses, filter events by date and status, view event details, and export event rosters as CSV files. All data is saved to a local JSON file after every change.
 
 ## Prerequisites
 
@@ -34,12 +34,13 @@ The main menu:
 |---|---|
 | 1-4 | Add, edit, view and search students. Viewing a student also shows their availability by date. |
 | 5-6 | List rooms, or filter by minimum capacity and required features. |
-| 7-9 | Add, remove and view a student's availability. Dates are `YYYY-MM-DD`, times are `HH:MM` on the hour or half hour, between 08:00 and 22:00. |
-| 10-12 | Create, edit and view events. Only drafts can be edited. When editing, leave an answer blank to keep the current value, or type `NONE` to clear the required features. Viewing a scheduled event also shows its room and time. |
+| 7-9 | Add, remove and view a student's availability. Dates are `YYYY-MM-DD`, times are `HH:MM` on the hour or half hour, between 08:00 and 22:00. Removing availability that conflicts with an accepted scheduled event is rejected. |
+| 10-12 | Create, edit and view events. Only drafts can be edited. When editing, leave an answer blank to keep the current value, or type `NONE` to clear the required features. Viewing a scheduled event also shows its room, time and eligible participant count. Attendance response totals and individual responses are shown separately. |
 | 13 | List events with optional date and status filters. Leave either filter blank to include all values. Scheduled events are filtered by their scheduled date; draft and cancelled events are filtered by their date window. |
 | 14 | Suggest times for a draft event. Shows the top five room and time options (most people able to attend first, then earliest, then the closest-fitting room), with who can attend and why the others can't. If nothing works, it shows how many options failed because of the room and how many because too few people could come. Nothing is booked. |
 | 15 | Schedule a draft event. Shows the same list as option 14, then you pick one by number (blank keeps it as a draft). The choice is checked again before it is saved, so if the room has been booked or too few people can come any more, you get an `Error:` and nothing changes. Scheduling books the room; nobody's response changes. |
 | 16 | Cancel a scheduled event. It shows the event and asks you to type `YES`; anything else leaves it as it was. A cancelled event keeps its responses, frees its room, and can't be scheduled again. |
+| 17 | Record an invitee's attendance response for a scheduled event (PENDING, ACCEPTED or DECLINED). Accepting requires full availability and no overlapping accepted event. Changing a response to PENDING or DECLINED releases the attendance commitment. |
 | 18 | Export an event roster as a UTF-8 CSV file. Enter the event ID and destination filename. Includes student IDs, names, emails and attendance responses. Existing files are not overwritten. |
 | 19-20 | Undo the last change, or redo the last undone change. Every successful change made in this session can be undone, newest first (adding or editing students, availability and events, scheduling and cancelling). Undoing scheduling makes the event a draft again and frees the room. Making a new change after an undo means the undone change can no longer be redone. Exports, viewing and rejected input are not changes, so they are never undone. The result is saved straight away. |
 | 0 | Quit. Everything is already saved. |
@@ -109,7 +110,7 @@ If a save fails, for example because the folder is read-only, the change is not 
 
 ## Known limitations
 
-- **P2 in progress.** Suggestions (FR-04), scheduling and cancelling (FR-05) and event filtering and roster export (FR-07) are complete. Undo and redo (FR-08) are implemented and tested on the feature branch. Attendance responses (FR-06) are pending integration; once merged, recording a response will be added to the undo history.
+- **P2 in progress.** Suggestions (FR-04), scheduling and cancelling (FR-05), attendance responses (FR-06), event filtering and roster export (FR-07) are complete. Undo and redo (FR-08) are implemented and tested on the feature branch, including recording attendance responses.
 - **Undo history lasts one session.** Closing CampusPlan clears it, although every undo is already saved. Loading sample data at startup can't be undone.
 - **A cancelled event forgets its room and time.** Only scheduled events keep them, so viewing a cancelled event doesn't show where it was going to be.
 - **Rooms are read-only** from the app. They can only be changed by editing the JSON files.
@@ -125,9 +126,9 @@ CampusPlan uses a layered architecture. Each layer is a package under `com.campu
 | Layer | Package | Responsibility | Key classes |
 |---|---|---|---|
 | UI | `ui` | Menu-driven command-line interface | `CampusPlanCli`, `CorruptDataPrompt` |
-| Application | `application` | Use cases and rules that span many records, such as ID assignment, unique emails and invitees existing | `StudentService`, `RoomService`, `AvailabilityService`, `EventService`, `SeedLoader`, `RosterExportService` |
+| Application | `application` | Use cases and rules that span many records, such as ID assignment, unique emails, invitees existing and protection of accepted attendance commitments when removing availability | `StudentService`, `RoomService`, `AvailabilityService`, `EventService`, `SeedLoader`, `RosterExportService` |
 | Application | `application.command` | Undo and redo of every change (Command pattern) | `Command`, `CommandHistory`, `SaveRecordCommand` |
-| Application | `application.scheduling` | Scheduling suggestions: the room and invitee rules (Strategy pattern) and the ranking | `SchedulingService`, `Suggestion`, `SuggestionResult`, `Schedule`, `RoomRule`, `InviteeRule` and the five rule classes |
+| Application | `application.scheduling` | Scheduling suggestions, attendance response validation and participant eligibility: the room and invitee rules (Strategy pattern) and the ranking | `SchedulingService`, `Suggestion`, `SuggestionResult`, `Schedule`, `RoomRule`, `InviteeRule` and the five rule classes |
 | Domain | `domain` | Immutable records that enforce their own rules | `Student`, `Room`, `AvailabilityInterval`, `Availability`, `EventDetails`, `Event`, `ValidationException` |
 | Persistence | `persistence` | Storage interfaces and their implementations | `StudentRepository`, `RoomRepository`, `AvailabilityRepository`, `EventRepository`, the `InMemory*` test repositories, `JsonDataStore`, `JsonRoomRepository`, `StorageException` |
 

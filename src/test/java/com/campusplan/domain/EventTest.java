@@ -197,4 +197,122 @@ class EventTest {
         assertThrows(ValidationException.class, () -> Event.draft("E001", null));
         assertThrows(ValidationException.class, () -> new Event("E001", inviting("S001", "S002"), null, null));
     }
+
+    @Test
+    @DisplayName("Given a scheduled event, when an invitee accepts, then only their response changes")
+    void acceptingPreservesEventDetails() {
+        AvailabilityInterval slot = new AvailabilityInterval(
+			DAY, LocalTime.of(13, 0), LocalTime.of(14, 0));
+
+		Event original = Event.draft("E001", inviting("S001", "S002")).schedule("R01", slot);
+
+        Event updated = original.withResponse(
+            "S001", AttendanceResponse.ACCEPTED);
+
+        assertEquals(AttendanceResponse.ACCEPTED,
+            updated.responses().get("S001"));
+        assertEquals(AttendanceResponse.PENDING,
+            updated.responses().get("S002"));
+
+        assertEquals(original.id(), updated.id());
+        assertEquals(original.details(), updated.details());
+        assertEquals(original.status(), updated.status());
+        assertEquals(original.roomId(), updated.roomId());
+        assertEquals(original.slot(), updated.slot());
+
+        assertEquals(AttendanceResponse.PENDING,
+            original.responses().get("S001"));
+    }
+
+    @Test
+    @DisplayName("Given an accepted response, when it changes to DECLINED or PENDING, then the new response is retained")
+    void changesAcceptedResponse() {
+        AvailabilityInterval slot = new AvailabilityInterval(
+                DAY, LocalTime.of(13, 0), LocalTime.of(14, 0));
+
+        Event accepted = Event.draft("E001", inviting("S001", "S002"))
+                .schedule("R01", slot)
+                .withResponse("S001", AttendanceResponse.ACCEPTED);
+
+        Event declined = accepted.withResponse(
+                "S001", AttendanceResponse.DECLINED);
+
+        Event pending = accepted.withResponse(
+                "S001", AttendanceResponse.PENDING);
+
+        assertEquals(AttendanceResponse.DECLINED,
+                declined.responses().get("S001"));
+        assertEquals(AttendanceResponse.PENDING,
+                pending.responses().get("S001"));
+        assertEquals(AttendanceResponse.ACCEPTED,
+                accepted.responses().get("S001"));
+    }
+
+    @Test
+    @DisplayName("Given a draft event, when a response is submitted, then it is rejected")
+    void rejectsResponseToDraftEvent() {
+        Event draft = Event.draft("E001", inviting("S001", "S002"));
+
+        assertThrows(ValidationException.class, () ->
+                draft.withResponse("S001", AttendanceResponse.ACCEPTED));
+
+        assertEquals(AttendanceResponse.PENDING,
+                draft.responses().get("S001"));
+    }
+
+    @Test
+    @DisplayName("Given a cancelled event, when a response is changed, then it is rejected")
+    void rejectsResponseToCancelledEvent() {
+        AvailabilityInterval slot = new AvailabilityInterval(
+                DAY, LocalTime.of(13, 0), LocalTime.of(14, 0));
+
+        Event cancelled = Event.draft("E001", inviting("S001", "S002"))
+                .schedule("R01", slot)
+                .withResponse("S001", AttendanceResponse.ACCEPTED)
+                .cancel();
+
+        assertThrows(ValidationException.class, () ->
+                cancelled.withResponse("S001", AttendanceResponse.DECLINED));
+
+        assertEquals(AttendanceResponse.ACCEPTED,
+                cancelled.responses().get("S001"));
+    }
+
+    @Test
+    @DisplayName("Given a scheduled event, when a non-invitee responds, then the response is rejected")
+    void rejectsResponseFromNonInvitee() {
+        AvailabilityInterval slot = new AvailabilityInterval(
+                DAY, LocalTime.of(13, 0), LocalTime.of(14, 0));
+
+        Event scheduled = Event.draft("E001", inviting("S001", "S002"))
+                .schedule("R01", slot);
+
+        assertThrows(ValidationException.class, () ->
+                scheduled.withResponse("S003", AttendanceResponse.ACCEPTED));
+
+        assertThrows(ValidationException.class, () ->
+                scheduled.withResponse(null, AttendanceResponse.ACCEPTED));
+
+        assertEquals(2, scheduled.responses().size());
+        assertEquals(AttendanceResponse.PENDING,
+                scheduled.responses().get("S001"));
+        assertEquals(AttendanceResponse.PENDING,
+                scheduled.responses().get("S002"));
+    }
+
+    @Test
+    @DisplayName("Given a scheduled event, when a null response is submitted, then it is rejected")
+    void rejectsNullResponse() {
+        AvailabilityInterval slot = new AvailabilityInterval(
+                DAY, LocalTime.of(13, 0), LocalTime.of(14, 0));
+
+        Event scheduled = Event.draft("E001", inviting("S001", "S002"))
+                .schedule("R01", slot);
+
+        assertThrows(ValidationException.class, () ->
+                scheduled.withResponse("S001", null));
+
+        assertEquals(AttendanceResponse.PENDING,
+                scheduled.responses().get("S001"));
+    }
 }
