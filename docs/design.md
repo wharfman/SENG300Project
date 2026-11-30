@@ -367,6 +367,7 @@ public class SchedulingService {
 |---|---|
 | `XRepository.findAll()` | Unmodifiable list in insertion order. Never null. |
 | `XRepository.findById(id)` | `Optional.empty()` if the ID is unknown. Never throws for an unknown ID. |
+| `XRepository.delete(id)` | Students, availability and events only (FR-08). Removes the record if it exists; an unknown ID writes nothing. With `JsonDataStore` a failed write throws `StorageException` and keeps the record in its place. Only used to undo a create, since the application never deletes records otherwise. |
 | `XRepository.save(record)` | Inserts the record, or replaces the one with the same ID. Assumes the record is valid. With `JsonDataStore` it writes the file before returning. On a write failure it throws `StorageException`, restores the previous value, and leaves the old file intact. Saving an unchanged record writes nothing. |
 | `JsonDataStore.open(file, catalogue)` | Missing file: an empty store with the catalogue rooms, and no file is written. Invalid file: throws `StorageException` naming the file, the line and column, and the problem; the file is not changed. |
 | `JsonDataStore.setAside(file)` | Renames the file to `<name>.corrupt-<timestamp>` with its contents unchanged and returns the new path. |
@@ -374,7 +375,7 @@ public class SchedulingService {
 
 **Parallel work:** a P2 developer can test against `InMemory*Repository` (unit tests) or `JsonDataStore` in a JUnit `@TempDir` (integration tests) without touching the CLI.
 
-### 2.4 Undo and redo (agreed for P2, FR-08)
+### 2.4 Undo and redo (delivered for P2, FR-08)
 
 ```java
 public interface Command {
@@ -384,22 +385,26 @@ public interface Command {
 }
 
 public class CommandHistory {
-    void run(Command command); // execute; on success push onto undo stack and clear redo stack
-    String undo();             // undo the latest command, move it to the redo stack; returns its description
-    String redo();             // execute again, move it back to the undo stack
-    boolean canUndo();
-    boolean canRedo();
+    public void run(Command command); // execute; on success push onto undo stack and clear redo stack
+    public String undo();             // undo the latest command, move it to the redo stack; returns its description
+    public String redo();             // execute again, move it back to the undo stack
+    public boolean canUndo();
+    public boolean canRedo();
 }
 ```
 
 | Rule | Contract |
 |---|---|
-| Successful mutations | Every successful create, edit, availability change, confirmation, cancellation and response goes through `CommandHistory.run`. |
+| Successful mutations | Every successful create, edit, availability change, confirmation and cancellation goes through `CommandHistory.run`. The services do this themselves, so the CLI cannot forget a route. Recording responses (FR-06) is added the same way when FR-06 is merged. |
+| Wiring | `Main` creates one `CommandHistory` and passes it to `StudentService`, `AvailabilityService`, `EventService`, `SchedulingService` and `CampusPlanCli`. Each service also has a constructor without a history (it then makes its own), which the unit tests use. |
+| Changes that change nothing | Editing a student or draft to the same values, or adding availability that is already covered, saves nothing and is not recorded, so undo never "undoes" a no-op. |
 | Failed operations and exports | A command that throws is not added to history. Exports, seed loading and read-only operations never enter history. |
-| Capacity | At least 20 operations can be undone. |
+| Capacity | No limit within a session, so at least 20 operations can always be undone. Commands only hold references to immutable records. |
 | New mutation after undo | Clears the redo stack. |
 | Nothing to undo or redo | `undo()` or `redo()` throws `ValidationException("Nothing to undo.")` (or "Nothing to redo."). |
-| Saving | Each `execute` and `undo` saves through the repositories, so quitting after an undo keeps the restored state. History itself is not saved. |
+| Saving | Each `execute` and `undo` saves through the repositories, so quitting after an undo keeps the restored state. History itself is not saved, so it starts empty after a restart. |
+| Failed undo or redo | If the save fails, `StorageException` is passed on, the store keeps its previous state, and the command stays on its stack so it can be tried again. |
+| CLI | Option 19 prints `Undone: <description>`, option 20 prints `Redone: <description>`; an empty stack prints `Error: Nothing to undo.` or `Error: Nothing to redo.` |
 | Ownership | A command keeps the immutable records from before and after the change. Because records never change, keeping references is safe. |
 
 ### 2.5 Event filtering and roster export (FR-07)
@@ -449,9 +454,9 @@ invalid export destinations.
 
 ## 3. Design patterns
 
-### 3.1 Command: reversible operations (planned for P2)
+### 3.1 Command: reversible operations (delivered for FR-08)
 
-**Problem.** FR-08 needs undo and redo for every successful change, including changes that touch several records at once. Confirming a suggestion changes the event and reserves a room, and both must be restored together. Without a pattern, each CLI handler would need its own undo code, and history would be scattered across the UI.
+**Problem.** FR-08 needs undo and redo for every successful change, and related data must be restored together. Confirming a suggestion changes the event and reserves a room, and both must be restored together. Without a pattern, each CLI handler would need its own undo code, and history would be scattered across the UI.
 
 ```mermaid
 classDiagram
@@ -471,29 +476,33 @@ classDiagram
     class SaveRecordCommand~T~ {
         -before T
         -after T
+        +create(description, T, save, delete)$ SaveRecordCommand
+        +replace(description, T before, T after, save)$ SaveRecordCommand
         +execute()
         +undo()
     }
-    class CompositeCommand {
-        -steps List~Command~
-        +execute()
-        +undo()
-    }
+    class StudentService
+    class AvailabilityService
+    class EventService
+    class SchedulingService
     CommandHistory o-- Command
     SaveRecordCommand ..|> Command
-    CompositeCommand ..|> Command
-    CompositeCommand o-- Command
-    CampusPlanCli --> CommandHistory : run / undo / redo
+    StudentService --> CommandHistory : run
+    AvailabilityService --> CommandHistory : run
+    EventService --> CommandHistory : run
+    SchedulingService --> CommandHistory : run
+    CampusPlanCli --> CommandHistory : undo / redo
 ```
 
 | Item | Detail |
 |---|---|
-| Participants | `Command` (interface), `CommandHistory` (invoker), concrete commands such as `SaveRecordCommand` and `CompositeCommand`, the repositories (receivers), `CampusPlanCli` (client). Planned files: `application/command/*.java`. |
-| Collaboration | The CLI asks a service for the new record, wraps the change in a command and passes it to `CommandHistory.run`. `undo()` calls the command's `undo`, which saves the `before` record again. |
-| Benefits | One undo and redo mechanism for every operation. Multi-record changes are undone atomically through `CompositeCommand`. Undo is easy to test without the CLI. Immutable records make `before` and `after` snapshots cheap and safe. |
+| Participants | `Command` (interface), `CommandHistory` (invoker), `SaveRecordCommand` (concrete command), the repositories (receivers), the four services (clients that create and run commands) and `CampusPlanCli` (asks for undo and redo). Files: `application/command/Command.java`, `CommandHistory.java`, `SaveRecordCommand.java`. |
+| Collaboration | A service checks the rules and builds the new immutable record, then wraps it with the record it replaces (or none, for a create) in a `SaveRecordCommand` and passes it to `CommandHistory.run`, which saves it. `undo()` saves the `before` record again, or deletes a created record; `redo()` saves the `after` record again. |
+| Benefits | One undo and redo mechanism for every operation. A room reservation is part of the event record, so scheduling and cancelling are undone with one command. Undo is easy to test without the CLI. Immutable records make `before` and `after` snapshots cheap and safe. Routing through the services means the CLI only needs the two menu options. |
 | Costs | One more class per kind of change. Every mutation has to be routed through the history, so a forgotten route breaks undo silently. Tests must cover every route. |
 | Simpler alternative | Snapshot the whole store before each change and restore it on undo (Memento). It's simpler, but it copies all data for every change and can't describe what is being undone. We may still use it inside `CompositeCommand` if per-record undo becomes complex. |
-| Planned tests | `CommandHistoryTest`: undo after a create, redo after undo, new mutation clears redo, 20+ operations, failed command not recorded. `ScheduleUndoTest`: undoing a confirmation restores DRAFT status and frees the room. |
+| Not needed yet | The planned `CompositeCommand` was not built, because every current user action changes exactly one record. It will be added when a single action changes several records (CR-02 replacement plans in P3). |
+| Tests | `CommandHistoryTest`: undo and redo order, new mutation clears redo, 25 operations undone and redone, failed command not recorded, nothing to undo or redo, failed undo or redo can be retried. `UndoRedoIntegrationTest`: every student, availability and event change undone and redone over a real data file, 20 mixed operations back to empty and forward again, the restored state reloaded after a restart, a failed undo save. `ScheduleUndoTest`: undoing a confirmation restores DRAFT and frees the room, redo, a new booking clearing redo, undoing a cancellation. `CampusPlanCliUndoAcceptanceTest`: the same scenarios through options 19 and 20, including exports and rejected input staying out of the history. |
 
 ### 3.2 Strategy: scheduling candidate rules (delivered for FR-04)
 
@@ -579,12 +588,12 @@ classDiagram
 
 | | |
 |---|---|
-| **Status** | Proposed (P1), to be implemented in P2 |
+| **Status** | Accepted (P2, FR-08) |
 | **Context** | FR-08 needs undo and redo of at least 20 successful operations in a session, restoring related data and reservations together. A new mutation after an undo clears redo. Failed operations and exports are not recorded. Saving after an undo must keep the restored state. The domain records are already immutable. |
 | **Alternatives** | 1. Memento: copy the whole store before each change. It's simple and always correct, but it costs memory and time for every change and has no description to show ("Undo: add student S013"). 2. Inverse operations written by hand per feature (for example delete for add). This needs a reverse for every operation, and some changes have none, because physical deletion is out of scope. 3. Command objects that keep the immutable before and after records, with a composite for multi-record changes (chosen). |
 | **Decision** | Use a `Command` interface (`execute`, `undo`, `describe`) and a `CommandHistory` with undo and redo stacks, as specified in section 2.4. Undo saves the `before` records through the same repositories, so the file is updated. A `CompositeCommand` groups the steps of one user action, for example scheduling an event and reserving its room, and undoes them in reverse order. |
 | **Consequences** | Each mutation needs a command, which is more classes. Because records are immutable, a command only keeps references, so 20+ operations cost almost no memory. Undo goes through the normal save path, so a failed save during undo is reported like any other storage error. |
-| **Validation evidence** | Planned for P2: `CommandHistoryTest` (undo after create, redo after undo, mutation clears redo, 20-operation limit, failed command not recorded) and an undo-after-scheduling test. The P1 tests already show that records are immutable (`EventTest`, `AvailabilityTest`) and that every save is written straight to disk (`JsonDataStoreTest#roundTripsAllData`). |
+| **Validation evidence** | `CommandHistoryTest` (undo after create, redo after undo, mutation clears redo, 25 operations, failed command not recorded), `UndoRedoIntegrationTest#undoesAndRedoesTwentyMixedOperations` and `#savingAfterUndoPersistsRestoredState`, `ScheduleUndoTest#undoConfirmationRestoresDraftAndFreesRoom`, and `CampusPlanCliUndoAcceptanceTest`. All 348 tests passed on `feat/FR-08` on 2026-11-29; the `application.command` package has 100% line and branch coverage. The composite command was deferred, since no current action changes more than one record (section 3.1). |
 
 ### ADR-004: Keep event filtering and roster export in the application layer
 

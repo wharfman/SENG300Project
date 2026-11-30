@@ -242,7 +242,35 @@ FR-07,CLI rejects overwriting an existing file and preserves its contents,#8,src
 FR-07,CLI rejects malformed destination paths and remains usable,#8,src/main/java/com/campusplan/ui/CampusPlanCli.java,CampusPlanCliPlanningAcceptanceTest#rejectsMalformedExportPath,acceptance,P2,Pass
 FR-07,Regression: existing event listing retains ordering and invitee counts,#8,src/main/java/com/campusplan/ui/CampusPlanCli.java,CampusPlanCliPlanningAcceptanceTest#listsEventsSortedWithInviteeCount,acceptance,P2,Pass
 FR-07,Regression: existing event details display retained,,src/main/java/com/campusplan/ui/CampusPlanCli.java,CampusPlanCliPlanningAcceptanceTest#editDraftKeepingBlankFields,acceptance,P2,Pass
-FR-08,Undo and redo at least 20 operations,,,,planned,P2,Planned
+FR-08,UC-02 add student undone: student removed from the file and the ID reused,,src/main/java/com/campusplan/application/StudentService.java,UndoRedoIntegrationTest#undoAddStudent,integration,P2,Pass
+FR-08,Edit student undone and redone with the same ID,,src/main/java/com/campusplan/application/StudentService.java,UndoRedoIntegrationTest#undoAndRedoEditStudent,integration,P2,Pass
+FR-08,An edit that changes nothing is not recorded,,src/main/java/com/campusplan/application/StudentService.java,UndoRedoIntegrationTest#unchangedEditIsNotRecorded,integration,P2,Pass
+FR-08,Failed operations do not enter history,,src/main/java/com/campusplan/application/command/CommandHistory.java,UndoRedoIntegrationTest#failedOperationIsNotRecorded; CommandHistoryTest#failedCommandIsNotRecorded,integration,P2,Pass
+FR-08,First availability undone: no availability stored,,src/main/java/com/campusplan/application/AvailabilityService.java,UndoRedoIntegrationTest#undoFirstAvailability,integration,P2,Pass
+FR-08,Merged and split availability restored exactly by undo,,src/main/java/com/campusplan/application/AvailabilityService.java,UndoRedoIntegrationTest#undoMergeAndSplit,integration,P2,Pass
+FR-08,Already covered availability is not recorded,,src/main/java/com/campusplan/application/AvailabilityService.java,UndoRedoIntegrationTest#coveredAvailabilityIsNotRecorded,integration,P2,Pass
+FR-08,Create and edit draft event undone and redone,,src/main/java/com/campusplan/application/EventService.java,UndoRedoIntegrationTest#undoAndRedoEventChanges,integration,P2,Pass
+FR-08,At least 20 operations undone then redone,,src/main/java/com/campusplan/application/command/CommandHistory.java,UndoRedoIntegrationTest#undoesAndRedoesTwentyMixedOperations; CommandHistoryTest#undoesAndRedoesAtLeastTwentyOperations,integration,P2,Pass
+FR-08,Saving after undo persists the restored state,,src/main/java/com/campusplan/application/command/SaveRecordCommand.java,UndoRedoIntegrationTest#savingAfterUndoPersistsRestoredState,integration,P2,Pass
+FR-08,Failed undo save changes nothing and can be retried,,src/main/java/com/campusplan/persistence/JsonDataStore.java,UndoRedoIntegrationTest#failedUndoSaveChangesNothing; UndoRedoIntegrationTest#failedUndoOfCreateKeepsRecord; CommandHistoryTest#failedUndoStaysUndoable,integration,P2,Pass
+FR-08,Undo newest first and redo after undo,,src/main/java/com/campusplan/application/command/CommandHistory.java,CommandHistoryTest#runPerformsAndRecords; CommandHistoryTest#undoRestoresMostRecentFirst; CommandHistoryTest#redoAfterUndo,unit,P2,Pass
+FR-08,New mutation after undo clears redo,,src/main/java/com/campusplan/application/command/CommandHistory.java,CommandHistoryTest#newChangeAfterUndoClearsRedo; ScheduleUndoTest#newBookingAfterUndoClearsRedo,unit,P2,Pass
+FR-08,Nothing to undo or redo is rejected,,src/main/java/com/campusplan/application/command/CommandHistory.java,CommandHistoryTest#nothingToUndoOrRedo,unit,P2,Pass
+FR-08,Failed redo can be retried,,src/main/java/com/campusplan/application/command/CommandHistory.java,CommandHistoryTest#failedRedoStaysRedoable,unit,P2,Pass
+FR-08,Undoing a confirmation restores DRAFT and frees the room,,src/main/java/com/campusplan/application/scheduling/SchedulingService.java,ScheduleUndoTest#undoConfirmationRestoresDraftAndFreesRoom,unit,P2,Pass
+FR-08,Redo after undoing a confirmation books the same room and time,,src/main/java/com/campusplan/application/scheduling/SchedulingService.java,ScheduleUndoTest#redoConfirmation,unit,P2,Pass
+FR-08,Undoing a cancellation restores the booking and responses,,src/main/java/com/campusplan/application/scheduling/SchedulingService.java,ScheduleUndoTest#undoCancellationRestoresBooking,unit,P2,Pass
+FR-08,Rejected confirmation is not recorded,,src/main/java/com/campusplan/application/scheduling/SchedulingService.java,ScheduleUndoTest#rejectedConfirmationIsNotRecorded,unit,P2,Pass
+FR-08,Repository delete removes records and survives a restart,,src/main/java/com/campusplan/persistence/JsonDataStore.java,JsonDataStoreTest#deletesRecords; JsonDataStoreTest#deleteChangesNothingWhenNothingToRemoveOrSaveFails,integration,P2,Pass
+FR-08,Menu offers undo (19) and redo (20),,src/main/java/com/campusplan/ui/CampusPlanCli.java,CampusPlanCliUndoAcceptanceTest#menuOffersUndoAndRedo,acceptance,P2,Pass
+FR-08,CLI undo then redo of an added student,,src/main/java/com/campusplan/ui/CampusPlanCli.java,CampusPlanCliUndoAcceptanceTest#undoAndRedoAddStudent,acceptance,P2,Pass
+FR-08,CLI reports nothing to undo or redo,,src/main/java/com/campusplan/ui/CampusPlanCli.java,CampusPlanCliUndoAcceptanceTest#nothingToUndoOrRedo,acceptance,P2,Pass
+FR-08,CLI new change after undo clears redo,,src/main/java/com/campusplan/ui/CampusPlanCli.java,CampusPlanCliUndoAcceptanceTest#newChangeAfterUndoClearsRedo,acceptance,P2,Pass
+FR-08,CLI rejected input is not undone,,src/main/java/com/campusplan/ui/CampusPlanCli.java,CampusPlanCliUndoAcceptanceTest#failedOperationIsNotUndone,acceptance,P2,Pass
+FR-08,Exports do not enter history,,src/main/java/com/campusplan/ui/CampusPlanCli.java,CampusPlanCliUndoAcceptanceTest#exportIsNotUndone,acceptance,P2,Pass
+FR-08,Undo after scheduling survives a restart; history does not,,src/main/java/com/campusplan/ui/CampusPlanCli.java,CampusPlanCliUndoAcceptanceTest#undoAfterSchedulingSurvivesRestart,acceptance,P2,Pass
+FR-08,CLI undo of a cancellation,,src/main/java/com/campusplan/ui/CampusPlanCli.java,CampusPlanCliUndoAcceptanceTest#undoCancellation,acceptance,P2,Pass
+FR-08,CLI 21 changes undone and redone,,src/main/java/com/campusplan/ui/CampusPlanCli.java,CampusPlanCliUndoAcceptanceTest#undoesAndRedoesAllTwentyOneChanges,acceptance,P2,Pass
 FR-09,"CR-01 room closures, affected events, P2 file migration",,,,planned,P3,Planned
 FR-10,"CR-02 replacement plan preview, confirmation and undo",,,,planned,P3,Planned
 FR-11,"Integrated release, user guide, repeatable build, documented limitations",,,,planned,P3,Planned
