@@ -44,7 +44,7 @@ class CampusPlanCliAcceptanceTest {
         InMemoryAvailabilityRepository availabilityStore = new InMemoryAvailabilityRepository();
         InMemoryEventRepository eventStore = new InMemoryEventRepository();
         RoomService rooms = new RoomService(catalogue);
-        AvailabilityService availability = new AvailabilityService(availabilityStore, students);
+        AvailabilityService availability = new AvailabilityService(availabilityStore, students, eventStore);
         EventService events = new EventService(eventStore, students);
         SchedulingService scheduling = new SchedulingService(eventStore, catalogue, availabilityStore);
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();

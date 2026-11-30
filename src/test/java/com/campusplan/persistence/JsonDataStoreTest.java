@@ -88,7 +88,7 @@ class JsonDataStoreTest {
         StudentService students = new StudentService(store.students());
         Student ada = students.create("Ada", "ada@example.com");
         Student grace = students.create("Grace", "grace@example.com");
-        new AvailabilityService(store.availability(), students)
+        new AvailabilityService(store.availability(), students, store.events())
                 .add(ada.id(), DAY, LocalTime.of(9, 0), LocalTime.of(12, 0));
         Event event = new EventService(store.events(), students).create(new EventDetails(
                 "Project meeting", List.of(ada.id(), grace.id()), DAY, DAY.plusDays(2), 120,

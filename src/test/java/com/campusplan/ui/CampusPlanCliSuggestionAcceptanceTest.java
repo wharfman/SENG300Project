@@ -53,7 +53,7 @@ class CampusPlanCliSuggestionAcceptanceTest {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         BufferedReader in = new BufferedReader(new StringReader(String.join("\n", lines) + "\n"));
         new CampusPlanCli(students, new RoomService(catalogue),
-                new AvailabilityService(availabilityStore, students), new EventService(eventStore, students),
+                new AvailabilityService(availabilityStore, students, eventStore), new EventService(eventStore, students),
                 new SchedulingService(eventStore, catalogue, availabilityStore), SeedLoader.NONE, in,
                 new PrintStream(bytes, true, StandardCharsets.UTF_8)).run();
         return bytes.toString(StandardCharsets.UTF_8);

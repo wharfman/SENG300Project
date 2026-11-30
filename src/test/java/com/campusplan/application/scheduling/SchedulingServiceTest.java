@@ -31,6 +31,7 @@ import static com.campusplan.application.scheduling.SchedulingFixtures.scheduled
 import static com.campusplan.application.scheduling.SchedulingFixtures.slot;
 import static com.campusplan.domain.AttendanceResponse.ACCEPTED;
 import static com.campusplan.domain.AttendanceResponse.PENDING;
+import static com.campusplan.domain.AttendanceResponse.DECLINED;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -282,4 +283,358 @@ class SchedulingServiceTest {
         assertEquals("Only DRAFT events can get suggestions; event E101 is SCHEDULED.", scheduled.getMessage());
         assertTrue(cancelled.getMessage().endsWith("event E102 is CANCELLED."));
     }
+
+    @Test
+    @DisplayName("Given a fully available invitee, when they accept an event, then the response is saved")
+    void recordsAcceptedResponse() {
+        Event original = scheduled("E001", "R01",
+                slot("13:00", "14:00"),
+                Map.of("S001", PENDING, "S002", PENDING));
+
+        events.save(original);
+        free(slot("13:00", "14:00"), "S001");
+
+        Event updated = service().recordResponse(
+                "E001", "S001", ACCEPTED);
+
+        assertEquals(ACCEPTED, updated.responses().get("S001"));
+        assertEquals(PENDING, updated.responses().get("S002"));
+        assertEquals(original.slot(), updated.slot());
+        assertEquals(original.roomId(), updated.roomId());
+        assertEquals(List.of(updated), events.findAll());
+    }
+
+    @Test
+    @DisplayName("Given an invitee with no availability, when they accept, then the response is rejected")
+    void rejectsAcceptanceWithoutAvailability() {
+        Event original = scheduled("E001", "R01",
+                slot("13:00", "14:00"),
+                Map.of("S001", PENDING, "S002", PENDING));
+
+        events.save(original);
+
+        ValidationException error = assertThrows(
+                ValidationException.class, () ->
+                        service().recordResponse("E001", "S001", ACCEPTED));
+
+        assertTrue(error.getMessage().contains("not available"));
+        assertEquals(List.of(original), events.findAll());
+    }
+
+    @Test
+    @DisplayName("Given an invitee available for only part of an event, when they accept, then the response is rejected")
+    void rejectsAcceptanceWithPartialAvailability() {
+        Event original = scheduled("E001", "R01",
+                slot("13:00", "14:00"),
+                Map.of("S001", PENDING, "S002", PENDING));
+
+        events.save(original);
+        free(slot("13:00", "13:30"), "S001");
+
+        ValidationException error = assertThrows(
+                ValidationException.class, () ->
+                        service().recordResponse("E001", "S001", ACCEPTED));
+
+        assertTrue(error.getMessage().contains("not available"));
+        assertEquals(List.of(original), events.findAll());
+    }
+
+    @Test
+    @DisplayName("Given an overlapping accepted event, when an invitee accepts another event, then the conflict is rejected")
+    void rejectsOverlappingAcceptedEvent() {
+        Event first = scheduled("E001", "R01",
+                slot("13:00", "14:00"),
+                Map.of("S001", ACCEPTED, "S002", PENDING));
+
+        Event second = scheduled("E002", "R02",
+                slot("13:30", "14:30"),
+                Map.of("S001", PENDING, "S002", PENDING));
+
+        events.save(first);
+        events.save(second);
+        free(slot("13:00", "15:00"), "S001");
+
+        List<Event> before = events.findAll();
+
+        ValidationException error = assertThrows(
+                ValidationException.class, () ->
+                        service().recordResponse("E002", "S001", ACCEPTED));
+
+        assertTrue(error.getMessage().contains("already accepted"));
+        assertTrue(error.getMessage().contains("E001"));
+        assertEquals(before, events.findAll());
+    }
+
+    @Test
+    @DisplayName("Given an accepted event ending when another begins, when the invitee accepts, then no conflict occurs")
+    void allowsBackToBackAcceptedEvents() {
+        Event first = scheduled("E001", "R01",
+                slot("13:00", "14:00"),
+                Map.of("S001", ACCEPTED, "S002", PENDING));
+
+        Event second = scheduled("E002", "R02",
+                slot("14:00", "15:00"),
+                Map.of("S001", PENDING, "S002", PENDING));
+
+        events.save(first);
+        events.save(second);
+        free(slot("13:00", "15:00"), "S001");
+
+        Event updated = service().recordResponse(
+                "E002", "S001", ACCEPTED);
+
+        assertEquals(ACCEPTED, updated.responses().get("S001"));
+        assertTrue(events.findAll().contains(first));
+        assertTrue(events.findAll().contains(updated));
+    }
+
+    @Test
+    @DisplayName("Given an already accepted event, when the invitee accepts again, then the event does not conflict with itself")
+    void allowsRepeatedAcceptance() {
+        Event original = scheduled("E001", "R01",
+                slot("13:00", "14:00"),
+                Map.of("S001", ACCEPTED, "S002", PENDING));
+
+        events.save(original);
+        free(slot("13:00", "14:00"), "S001");
+
+        Event updated = service().recordResponse(
+                "E001", "S001", ACCEPTED);
+
+        assertEquals(original, updated);
+        assertEquals(List.of(original), events.findAll());
+    }
+
+    @Test
+    @DisplayName("Given an accepted event, when the invitee declines, then they can accept another overlapping event")
+    void decliningReleasesCommitment() {
+        Event first = scheduled("E001", "R01",
+                slot("13:00", "14:00"),
+                Map.of("S001", ACCEPTED, "S002", PENDING));
+
+        Event second = scheduled("E002", "R02",
+                slot("13:30", "14:30"),
+                Map.of("S001", PENDING, "S002", PENDING));
+
+        events.save(first);
+        events.save(second);
+        free(slot("13:00", "15:00"), "S001");
+
+        Event declined = service().recordResponse(
+                "E001", "S001", DECLINED);
+
+        Event accepted = service().recordResponse(
+                "E002", "S001", ACCEPTED);
+
+        assertEquals(DECLINED, declined.responses().get("S001"));
+        assertEquals(ACCEPTED, accepted.responses().get("S001"));
+        assertTrue(events.findAll().contains(declined));
+        assertTrue(events.findAll().contains(accepted));
+    }
+
+    @Test
+    @DisplayName("Given an accepted event, when the response returns to pending, then the participant commitment is released")
+    void pendingReleasesCommitment() {
+        Event first = scheduled("E001", "R01",
+                slot("13:00", "14:00"),
+                Map.of("S001", ACCEPTED, "S002", PENDING));
+
+        Event second = scheduled("E002", "R02",
+                slot("13:30", "14:30"),
+                Map.of("S001", PENDING, "S002", PENDING));
+
+        events.save(first);
+        events.save(second);
+        free(slot("13:00", "15:00"), "S001");
+
+        Event pending = service().recordResponse(
+                "E001", "S001", PENDING);
+
+        Event accepted = service().recordResponse(
+                "E002", "S001", ACCEPTED);
+
+        assertEquals(PENDING, pending.responses().get("S001"));
+        assertEquals(ACCEPTED, accepted.responses().get("S001"));
+        assertTrue(events.findAll().contains(pending));
+        assertTrue(events.findAll().contains(accepted));
+    }
+
+    @Test
+    @DisplayName("Given a cancelled event with an accepted response, when the invitee accepts another overlapping event, then no conflict occurs")
+    void cancellationReleasesParticipantCommitment() {
+        Event first = scheduled("E001", "R01",
+                slot("13:00", "14:00"),
+                Map.of("S001", ACCEPTED, "S002", PENDING));
+
+        Event second = scheduled("E002", "R02",
+                slot("13:30", "14:30"),
+                Map.of("S001", PENDING, "S002", PENDING));
+
+        events.save(first);
+        events.save(second);
+        free(slot("13:00", "15:00"), "S001");
+
+        service().cancel("E001");
+
+        Event accepted = service().recordResponse(
+                "E002", "S001", ACCEPTED);
+
+        assertEquals(ACCEPTED, accepted.responses().get("S001"));
+        assertTrue(events.findAll().contains(first.cancel()));
+        assertTrue(events.findAll().contains(accepted));
+    }
+
+    @Test
+    @DisplayName("Given an unknown event ID, when a response is submitted, then no stored event changes")
+    void rejectsResponseToUnknownEvent() {
+        Event original = scheduled("E001", "R01",
+                slot("13:00", "14:00"),
+                Map.of("S001", PENDING, "S002", PENDING));
+
+        events.save(original);
+
+        ValidationException error = assertThrows(
+                ValidationException.class, () ->
+                        service().recordResponse("E999", "S001", ACCEPTED));
+
+        assertTrue(error.getMessage().contains("E999"));
+        assertEquals(List.of(original), events.findAll());
+    }
+
+    @Test
+    @DisplayName("Given a student who is not invited, when they respond, then the response is rejected")
+    void rejectsNonInviteeResponse() {
+        Event original = scheduled("E001", "R01",
+                slot("13:00", "14:00"),
+                Map.of("S001", PENDING, "S002", PENDING));
+
+        events.save(original);
+        free(slot("13:00", "14:00"), "S003");
+
+        ValidationException error = assertThrows(
+                ValidationException.class, () ->
+                        service().recordResponse("E001", "S003", ACCEPTED));
+
+        assertTrue(error.getMessage().contains("not an invitee"));
+        assertEquals(List.of(original), events.findAll());
+    }
+
+    @Test
+    @DisplayName("Given a draft event, when an invitee responds, then no stored event changes")
+    void rejectsResponseToUnscheduledEvent() {
+        storeDraft(List.of("S001", "S002"), 2, DAY, DAY);
+
+        List<Event> before = events.findAll();
+
+        ValidationException error = assertThrows(
+                ValidationException.class, () ->
+                        service().recordResponse("E001", "S001", ACCEPTED));
+
+        assertTrue(error.getMessage().contains("SCHEDULED"));
+        assertEquals(before, events.findAll());
+    }
+
+    @Test
+    @DisplayName("Given an unavailable invitee, when they decline, then the response is saved")
+    void allowsDecliningWithoutAvailability() {
+        Event original = scheduled("E001", "R01",
+                slot("13:00", "14:00"),
+                Map.of("S001", PENDING, "S002", PENDING));
+
+        events.save(original);
+
+        Event updated = service().recordResponse(
+                "E001", "S001", DECLINED);
+
+        assertEquals(DECLINED, updated.responses().get("S001"));
+        assertEquals(PENDING, updated.responses().get("S002"));
+        assertEquals(List.of(updated), events.findAll());
+    }
+
+    @Test
+    @DisplayName("Given available invitees, when eligibility is counted, then attendance responses do not affect eligibility")
+    void countsEligibilityIndependentlyOfResponses() {
+        Event event = scheduled("E001", "R01",
+                slot("13:00", "14:00"),
+                Map.of("S001", ACCEPTED, "S002", DECLINED));
+
+        events.save(event);
+
+        free(slot("13:00", "14:00"), "S001");
+        free(slot("13:00", "14:00"), "S002");
+
+        assertEquals(2, service().eligibleCount("E001"));
+        assertEquals(List.of(event), events.findAll());
+    }
+
+    @Test
+    @DisplayName("Given an unavailable invitee, when eligibility is counted, then that invitee is excluded")
+    void excludesUnavailableInviteesFromEligibleCount() {
+        Event event = scheduled("E001", "R01",
+                slot("13:00", "14:00"),
+                Map.of("S001", PENDING, "S002", PENDING));
+
+        events.save(event);
+
+        free(slot("13:00", "14:00"), "S001");
+        free(slot("13:00", "13:30"), "S002");
+
+        assertEquals(1, service().eligibleCount("E001"));
+        assertEquals(List.of(event), events.findAll());
+    }
+
+    @Test
+    @DisplayName("Given an invitee with another accepted overlapping event, when eligibility is counted, then that invitee is excluded")
+    void excludesConflictingInviteesFromEligibleCount() {
+        Event first = scheduled("E001", "R01",
+                slot("13:00", "14:00"),
+                Map.of("S001", ACCEPTED, "S002", PENDING));
+
+        Event second = scheduled("E002", "R02",
+                slot("13:30", "14:30"),
+                Map.of("S001", PENDING, "S002", PENDING));
+
+        events.save(first);
+        events.save(second);
+
+        free(slot("13:00", "15:00"), "S001");
+        free(slot("13:00", "15:00"), "S002");
+
+        List<Event> before = events.findAll();
+
+        assertEquals(1, service().eligibleCount("E002"));
+        assertEquals(before, events.findAll());
+    }
+
+    @Test
+    @DisplayName("Given a draft event, when eligibility is counted, then the calculation is rejected")
+    void rejectsEligibleCountForDraftEvent() {
+        storeDraft(List.of("S001", "S002"), 2, DAY, DAY);
+
+        List<Event> before = events.findAll();
+
+        ValidationException error = assertThrows(
+                ValidationException.class, () ->
+                        service().eligibleCount("E001"));
+
+        assertTrue(error.getMessage().contains("SCHEDULED"));
+        assertEquals(before, events.findAll());
+    }
+
+    @Test
+        @DisplayName("Given a missing student ID, when an attendance response is submitted, then the response is rejected without modifying storage")
+        void rejectsNullStudentIdResponse() {
+        Event original = scheduled("E001", "R01",
+                slot("13:00", "14:00"),
+                Map.of("S001", PENDING, "S002", PENDING));
+
+        events.save(original);
+
+        ValidationException error = assertThrows(
+                ValidationException.class, () ->
+                        service().recordResponse("E001", null, ACCEPTED));
+
+        assertTrue(error.getMessage().contains("not an invitee"));
+        assertEquals(List.of(original), events.findAll());
+        }
 }

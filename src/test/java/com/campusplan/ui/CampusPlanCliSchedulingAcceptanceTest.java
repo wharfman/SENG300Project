@@ -1,9 +1,11 @@
 /*
  * CampusPlanCliSchedulingAcceptanceTest.java
  *
- * Acceptance tests for the FR-05 end-user scenarios: scheduling an event from a
- * suggestion, adjacent and overlapping bookings, cancelling with confirmation, and
- * bookings surviving a restart. Each session runs the CLI over a real data file in a
+ * Acceptance tests for FR-05 and FR-06 end-user scenarios:
+ * scheduling, booking conflicts, cancellation, attendance responses,
+ * participant eligibility, availability protection and persistence.
+ * Also verifies compatibility with FR-07 roster exports.
+ * Each session runs the CLI over a real data file in a
  * temporary folder with the seed room catalogue.
  */
 package com.campusplan.ui;
@@ -26,13 +28,18 @@ import java.io.PrintStream;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
-/** Scheduling and cancelling scenarios driven through the CLI menu over a real data file. */
+/**
+ * Scheduling and attendance scenarios driven through the CLI
+ * menu over a real data file.
+ */
 class CampusPlanCliSchedulingAcceptanceTest {
 
     /** The date every scenario plans for. */
@@ -56,7 +63,7 @@ class CampusPlanCliSchedulingAcceptanceTest {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         BufferedReader in = new BufferedReader(new StringReader(String.join("\n", lines) + "\n"));
         new CampusPlanCli(students, new RoomService(store.rooms()),
-                new AvailabilityService(store.availability(), students),
+                new AvailabilityService(store.availability(), students, store.events()),
                 new EventService(store.events(), students),
                 new SchedulingService(store.events(), store.rooms(), store.availability()),
                 SeedLoader.NONE, in, new PrintStream(bytes, true, StandardCharsets.UTF_8)).run();
@@ -221,5 +228,249 @@ class CampusPlanCliSchedulingAcceptanceTest {
 
         assertTrue(output.contains("Room and time:      R03 Birch Study Room A, 2026-11-03 13:00-14:00"));
         assertFalse(after(output, "Top suggestions for E002").contains("R03"));
+    }
+
+    @Test
+    @DisplayName("Given a scheduled event, when an eligible invitee accepts, then the response is recorded")
+    void recordsAcceptedAttendanceResponse() {
+        String output = session(input(setUp(), List.of(
+                "15", "E001", "1",
+                "17", "E001", "S001", "ACCEPTED",
+                "12", "E001",
+                "0")));
+
+        assertTrue(output.contains(
+                "Recorded ACCEPTED for student S001 on event E001."));
+
+        String view = after(output, "ID:");
+
+        assertTrue(view.contains("Eligible participants: 4 of 4"), view);
+        assertTrue(view.contains("Accepted: 1"), view);
+        assertTrue(view.contains("Pending:  3"), view);
+        assertTrue(view.contains("Declined: 0"), view);
+    }
+
+    @Test
+    @DisplayName("Given an accepted response, when the invitee declines, then the response totals are updated")
+    void changesAcceptedResponseToDeclined() {
+        String output = session(input(setUp(), List.of(
+                "15", "E001", "1",
+                "17", "E001", "S001", "ACCEPTED",
+                "17", "E001", "S001", "declined",
+                "12", "E001",
+                "0")));
+
+        assertTrue(output.contains(
+                "Recorded DECLINED for student S001 on event E001."));
+
+        String view = after(output, "ID:");
+
+        assertTrue(view.contains("Eligible participants: 4 of 4"), view);
+        assertTrue(view.contains("Accepted: 0"), view);
+        assertTrue(view.contains("Pending:  3"), view);
+        assertTrue(view.contains("Declined: 1"), view);
+    }
+
+    @Test
+    @DisplayName("Given an invalid attendance response, when it is submitted, then the existing responses remain unchanged")
+    void rejectsInvalidAttendanceResponse() {
+        String output = session(input(setUp(), List.of(
+                "15", "E001", "1",
+                "17", "E001", "S001", "MAYBE",
+                "12", "E001",
+                "0")));
+
+        assertTrue(output.contains(
+                "Error: Invalid attendance response."));
+
+        String view = after(output, "ID:");
+
+        assertTrue(view.contains("Accepted: 0"), view);
+        assertTrue(view.contains("Pending:  4"), view);
+        assertTrue(view.contains("Declined: 0"), view);
+    }
+
+    @Test
+    @DisplayName("Given a scheduled event, when an unavailable invitee accepts, then the response is rejected")
+    void rejectsAcceptanceWithoutAvailability() {
+        String output = session(input(setUp(), List.of(
+                "15", "E001", "1",
+                "8", "S001", DAY, "13:00", "14:00",
+                "17", "E001", "S001", "ACCEPTED",
+                "12", "E001",
+                "0")));
+
+        assertTrue(output.contains("Error: Cannot accept event E001:"));
+        assertTrue(output.contains("not available"));
+
+        String view = after(output, "ID:");
+
+        assertTrue(view.contains("Eligible participants: 3 of 4"), view);
+        assertTrue(view.contains("Accepted: 0"), view);
+        assertTrue(view.contains("Pending:  4"), view);
+    }
+
+    @Test
+    @DisplayName("Given two overlapping scheduled events, when an invitee accepts both, then the second acceptance is rejected")
+    void rejectsOverlappingAttendanceCommitments() {
+        String output = session(input(setUp(), List.of(
+                "8", "S001", DAY, "14:00", "15:00",
+                "8", "S002", DAY, "14:00", "15:00",
+                "8", "S003", DAY, "14:00", "15:00",
+                "8", "S004", DAY, "14:00", "15:00",
+                "10", "Second meeting",
+                "S001, S002, S003, S004",
+                DAY, "", "60", "", "3",
+                "15", "E001", "1",
+                "15", "E002", "1",
+                "17", "E001", "S001", "ACCEPTED",
+                "17", "E002", "S001", "ACCEPTED",
+                "12", "E002",
+                "0")));
+
+        assertTrue(output.contains(
+                "Recorded ACCEPTED for student S001 on event E001."));
+
+        assertTrue(output.contains("Error: Cannot accept event E002:"));
+        assertTrue(output.contains("already accepted E001"));
+
+        String view = after(output, "ID:");
+
+        assertTrue(view.contains("Eligible participants: 3 of 4"), view);
+        assertTrue(view.contains("Accepted: 0"), view);
+        assertTrue(view.contains("Pending:  4"), view);
+    }
+
+    @Test
+    @DisplayName("Given mixed availability and attendance responses, when an event is viewed, then eligibility and response totals are displayed separately")
+    void displaysEligibilitySeparatelyFromResponses() {
+        String output = session(input(setUp(), List.of(
+                "15", "E001", "1",
+                "17", "E001", "S001", "ACCEPTED",
+                "17", "E001", "S002", "DECLINED",
+                "8", "S003", DAY, "13:00", "14:00",
+                "12", "E001",
+                "0")));
+
+        String view = after(output, "ID:");
+
+        assertTrue(view.contains("Eligible participants: 3 of 4"), view);
+        assertTrue(view.contains("Accepted: 1"), view);
+        assertTrue(view.contains("Pending:  2"), view);
+        assertTrue(view.contains("Declined: 1"), view);
+    }
+
+    @Test
+    @DisplayName("Given an accepted attendance commitment, when its availability is removed, then the CLI rejects the removal and preserves availability")
+    void rejectsRemovalOfAcceptedAvailability() {
+        String output = session(input(setUp(), List.of(
+                "15", "E001", "1",
+                "17", "E001", "S001", "ACCEPTED",
+                "8", "S001", DAY, "13:30", "14:00",
+                "9", "S001",
+                "0")));
+
+        assertTrue(output.contains(
+                "Error: Cannot remove availability for student S001; "
+                        + "conflicts with accepted events: E001."));
+
+        String view = after(output, "Availability for S001");
+
+        assertTrue(view.contains(DAY + "  13:00-15:00"), view);
+    }
+
+    @Test
+    @DisplayName("Given recorded attendance responses, when CampusPlan restarts, then the responses and eligibility are preserved")
+    void attendanceResponsesSurviveRestart() {
+        session(input(setUp(), List.of(
+                "15", "E001", "1",
+                "17", "E001", "S001", "ACCEPTED",
+                "17", "E001", "S002", "DECLINED",
+                "0")));
+
+        String output = session(List.of(
+                "12", "E001",
+                "0"));
+
+        String view = after(output, "ID:");
+
+        assertTrue(view.contains("SCHEDULED"), view);
+        assertTrue(view.contains("Eligible participants: 4 of 4"), view);
+        assertTrue(view.contains("Accepted: 1"), view);
+        assertTrue(view.contains("Pending:  2"), view);
+        assertTrue(view.contains("Declined: 1"), view);
+    }
+
+    @Test
+    @DisplayName("Given a persisted accepted commitment, when CampusPlan restarts and availability is removed, then the removal is rejected")
+    void acceptedCommitmentRemainsProtectedAfterRestart() {
+        session(input(setUp(), List.of(
+                "15", "E001", "1",
+                "17", "E001", "S001", "ACCEPTED",
+                "0")));
+
+        String output = session(List.of(
+                "8", "S001", DAY, "13:30", "14:00",
+                "9", "S001",
+                "0"));
+
+        assertTrue(output.contains(
+                "Error: Cannot remove availability for student S001; "
+                        + "conflicts with accepted events: E001."));
+
+        String view = after(output, "Availability for S001");
+
+        assertTrue(view.contains(DAY + "  13:00-15:00"), view);
+    }
+
+    @Test
+    @DisplayName("Given persisted event responses, when invalid mutations are attempted, then the data file remains unchanged")
+    void rejectedAttendanceMutationsPreserveDataFile() throws Exception {
+        session(input(setUp(), List.of(
+                "15", "E001", "1",
+                "17", "E001", "S001", "ACCEPTED",
+                "0")));
+
+        Path dataFile = dir.resolve("campusplan.json");
+        String before = Files.readString(dataFile);
+
+        String output = session(List.of(
+                "17", "E001", "S005", "ACCEPTED",
+                "8", "S001", DAY, "13:30", "14:00",
+                "0"));
+
+        assertTrue(output.contains("not an invitee"));
+        assertTrue(output.contains("conflicts with accepted events: E001"));
+
+        assertEquals(before, Files.readString(dataFile));
+    }
+
+    @Test
+    @DisplayName("Given persisted attendance responses, when the event roster is exported after restart, then the CSV contains the correct responses")
+    void exportsUpdatedAttendanceResponsesAfterRestart() throws Exception {
+        session(input(setUp(), List.of(
+                "15", "E001", "1",
+                "17", "E001", "S001", "ACCEPTED",
+                "17", "E001", "S002", "DECLINED",
+                "0")));
+
+        Path destination = dir.resolve("roster.csv");
+
+        String output = session(List.of(
+                "18", "E001", destination.toString(),
+                "0"));
+
+        assertTrue(output.contains(
+                "Event roster exported successfully."));
+
+        assertTrue(Files.exists(destination));
+
+        assertEquals(List.of(
+                "student_id,name,email,response",
+                "S001,Student 1,student1@campus.example,ACCEPTED",
+                "S002,Student 2,student2@campus.example,DECLINED",
+                "S003,Student 3,student3@campus.example,PENDING",
+                "S004,Student 4,student4@campus.example,PENDING"
+        ), Files.readAllLines(destination));
     }
 }
