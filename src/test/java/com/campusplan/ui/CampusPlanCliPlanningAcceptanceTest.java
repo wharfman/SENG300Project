@@ -92,7 +92,7 @@ class CampusPlanCliPlanningAcceptanceTest {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         BufferedReader in = new BufferedReader(new StringReader(String.join("\n", lines) + "\n"));
         new CampusPlanCli(students, new RoomService(store.rooms()),
-                new AvailabilityService(store.availability(), students),
+                new AvailabilityService(store.availability(), students, store.events()),
                 new EventService(store.events(), students),
                 new SchedulingService(store.events(), store.rooms(), store.availability()), seed, in,
                 new PrintStream(bytes, true, StandardCharsets.UTF_8)).run();

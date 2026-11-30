@@ -7,6 +7,7 @@
  */
 package com.campusplan.application.scheduling;
 
+import com.campusplan.domain.AttendanceResponse;
 import com.campusplan.domain.Availability;
 import com.campusplan.domain.AvailabilityInterval;
 import com.campusplan.domain.Event;
@@ -177,6 +178,68 @@ public class SchedulingService {
     }
 
     /**
+     * Records an invitee's attendance response for a scheduled event.
+     * Acceptance requires full availability and no overlapping accepted events.
+     *
+     * @param eventId   ID of the event
+     * @param studentId ID of the responding invitee
+     * @param response  the new attendance response
+     * @return the stored, updated event
+     * @throws ValidationException if the response is invalid
+     */
+    public Event recordResponse(String eventId, String studentId,
+                                AttendanceResponse response) {
+        Event event = find(eventId);
+        String trimmed = studentId == null ? "" : studentId.trim();
+
+        Event updated = event.withResponse(trimmed, response);
+
+        if (response == AttendanceResponse.ACCEPTED) {
+            Schedule schedule = snapshotExcluding(event.id());
+
+            for (InviteeRule rule : INVITEE_RULES) {
+                Optional<String> problem = rule.check(
+                        trimmed, event.slot(), schedule);
+
+                if (problem.isPresent()) {
+                    throw new ValidationException(
+                            "Cannot accept event " + event.id() + ": "
+                                    + problem.get() + ".");
+                }
+            }
+        }
+
+        events.save(updated);
+        return updated;
+    }
+
+    /**
+     * Counts the invitees currently eligible to attend a scheduled event.
+     * Eligibility is independent of their attendance responses.
+     *
+     * @param eventId ID of the scheduled event
+     * @return the number of eligible invitees
+     * @throws ValidationException if the event is unknown or not scheduled
+     */
+    public int eligibleCount(String eventId) {
+        Event event = find(eventId);
+
+        if (event.status() != EventStatus.SCHEDULED) {
+            throw new ValidationException(
+                    "Only SCHEDULED events have an eligible count; event "
+                            + event.id() + " is " + event.status() + ".");
+        }
+
+        Schedule schedule = snapshotExcluding(event.id());
+
+        return (int) event.details().inviteeIds().stream()
+                .filter(studentId -> INVITEE_RULES.stream()
+                        .allMatch(rule -> rule.check(
+                                studentId, event.slot(), schedule).isEmpty()))
+                .count();
+    }
+
+    /**
      * Looks up an event, ignoring surrounding whitespace in the ID.
      *
      * @param eventId the event ID as entered
@@ -197,6 +260,23 @@ public class SchedulingService {
     private Schedule snapshot() {
         return new Schedule(events.findAll(), availability.findAll().stream()
                 .collect(Collectors.toMap(Availability::studentId, Function.identity())));
+    }
+
+    /**
+     * Takes a scheduling snapshot excluding the specified event,
+     * so an event cannot conflict with itself.
+     *
+     * @param eventId the event to exclude
+     * @return the scheduling snapshot
+     */
+    private Schedule snapshotExcluding(String eventId) {
+        Schedule current = snapshot();
+
+        return new Schedule(
+                current.events().stream()
+                        .filter(event -> !event.id().equals(eventId))
+                        .toList(),
+                current.availability());
     }
 
     /**
