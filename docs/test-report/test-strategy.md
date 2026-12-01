@@ -21,7 +21,8 @@
 | Integration | `JsonRoomRepositoryTest` | Room catalogue JSON parsed with Jackson, and checks across the whole catalogue (duplicate IDs and names, malformed or empty JSON, missing file) |
 | Integration | `RoomCatalogueIntegrationTest` | `RoomService` working over the real seed catalogue loaded by `JsonRoomRepository` |
 | Integration | `JsonDataStoreTest` | Real JSON round trips in JUnit temporary folders: IDs kept, UTF-8, corrupt and invalid files rejected without change, line and column in errors, failed and interrupted saves, unchanged saves not written, setting a corrupt file aside, seed loading, scheduled events saved with their room and time (format version 2), version 1 files still loading, and a scheduled event with an unknown room rejected |
-| Integration | `SampleDataTest` | Both files in `sample-data/` load, meet the size rules, and have (or lack) a valid suggestion as documented |
+| Integration | `SampleDataTest` | Both sample files in `sample-data/` load, meet the size rules, and have (or lack) a valid suggestion as documented; the retained P2 file loads with every status, reservation and response, unchanged |
+| Performance | `SchedulingPerformanceTest` | Brief NFR-03: suggestions for 20 invitees, 20 rooms, a 7-day window and 100 existing events finish within 2 seconds, checked in 10 repeated runs |
 | Acceptance | `CampusPlanCliAcceptanceTest` | End-user scenarios from UC-02 and UC-03, run by typing operator input into the CLI and checking the printed output |
 | Acceptance | `CampusPlanCliPlanningAcceptanceTest` | UC-01 and UC-04 to UC-07 through the CLI over a real data file, including the P1 demo: add students, duplicate rejected, availability, room filter, draft, restart |
 | Acceptance | `CampusPlanCliPlanningAcceptanceTest` (FR-07) | Event filtering by date and status, combined filters, invalid filter inputs, CSV export through the CLI, invalid event IDs and destination paths, prevention of overwriting and continued CLI operation after rejected inputs |
@@ -75,25 +76,31 @@ Each test has a Given/When/Then `@DisplayName` describing the scenario it checks
 
 - **Seed catalogue.** `src/main/resources/seed/rooms.json` (7 rooms) is used by the integration and acceptance tests. Expected results come from the examples in `Requirements.pdf`, for example capacity 6 with a whiteboard gives R01, R02, R04 and R06.
 - **Sample datasets.** `sample-data/campusplan-sample.json` and `sample-data/campusplan-no-suggestion.json`, also bundled under `src/main/resources/seed/`.
+- **Retained P2 file.** `sample-data/campusplan-p2.json`, a format version 2 file saved by the real application, kept for P3 migration tests.
 - **Inline data.** Unit and catalogue-validation tests build their rooms and JSON inside the test, so each case shows exactly the input it checks.
 - **Fresh state.** Every test starts with no students and, for file tests, an empty JUnit temporary folder, so tests don't depend on each other or on the order they run in.
 
 ## Coverage
 
-`./mvnw test` writes a JaCoCo report to `target/site/jacoco/index.html`. The copy for this release is in `coverage/`.
+`./mvnw test` writes a JaCoCo report to `target/site/jacoco/index.html`. The copy for this release (P2, 406 tests, 0 failures) is in `coverage/`, and the test results are in `reports/surefire.html`. Both were generated with `./mvnw clean test surefire-report:report-only`.
 
 | Package | Line coverage | Branch coverage |
 |---|---|---|
-| `domain` | 98.2% | 92.4% |
-| `application` | 96.8% | 83.3% |
-| `persistence` | 90.8% | 83.9% |
-| `ui` | 97.0% | 89.1% |
+| `domain` | 98.4% | 94.5% |
+| `application` | 98.2% | 89.4% |
+| `application.scheduling` | 100% | 98.2% |
+| `application.command` | 100% | 100% |
+| `persistence` | 89.9% | 85.3% |
+| `ui` | 97.7% | 90.8% |
 | `com.campusplan` (`Main`) | 0% | 0% |
+
+The whole application layer (all three packages) has 99.2% line coverage.
 
 Uncovered code and why:
 
 - **`Main`** only wires the layers together and reads `System.in`. Each piece it calls is tested directly (`JsonDataStore`, `CorruptDataPrompt`, `CampusPlanCli`, the sample files). The full start-up path is checked by the demo run.
 - **I/O failure branches** in `JsonDataStore` and `JsonRoomRepository` (an `IOException` while reading a file that exists, or while renaming a file being set aside) need a failing disk to reach. The failed-save path that matters for AC-07.6 is tested.
 - **Null-argument guards** in domain constructors, such as a null response map or a null availability list, are defensive; the CLI never passes null.
+- **`delete` in the in-memory repositories** is only called when undoing a create. Undo of a create is tested over the real data file (`UndoRedoIntegrationTest`), not over the in-memory repositories.
 - **`SeedLoader.NONE.load`** throws if called; the CLI never calls it, because `canLoad()` is false.
 - **`AvailabilityService.remove`** includes a defensive check of the resulting availability before rejecting a removal that overlaps an accepted commitment. The branch where full availability remains after an overlapping removal is not exercised because normal interval subtraction removes coverage within that overlap.

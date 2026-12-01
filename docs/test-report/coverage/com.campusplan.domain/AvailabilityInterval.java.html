@@ -89,7 +89,7 @@ public record AvailabilityInterval(LocalDate date, LocalTime start, LocalTime en
 <span class="fc" id="L89">            return byDate;</span>
         }
 <span class="fc" id="L91">        int byStart = start.compareTo(other.start);</span>
-<span class="pc bpc" id="L92" title="1 of 2 branches missed.">        return byStart != 0 ? byStart : end.compareTo(other.end);</span>
+<span class="fc bfc" id="L92" title="All 2 branches covered.">        return byStart != 0 ? byStart : end.compareTo(other.end);</span>
     }
 
     /**

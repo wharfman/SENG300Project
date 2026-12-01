@@ -1,6 +1,6 @@
-# CampusPlan Design (P1)
+# CampusPlan Design (P2)
 
-This document describes the delivered P1 code (FR-01 to FR-03), the P2 work implemented so far (FR-04 suggestions, FR-05 scheduling and cancelling, FR-07 event filtering and roster export), and the contracts the team agreed for the rest of P2. Every class in section 1 exists in `src/main/java`. Section 2 marks which operations are delivered and which are agreed for later releases.
+This document describes the delivered code at the P2 release: P1 (FR-01 to FR-03) and P2 (FR-04 suggestions, FR-05 scheduling and cancelling, FR-06 attendance responses, FR-07 event filtering and roster export, and FR-08 undo and redo). Every class in section 1 exists in `src/main/java`. Section 2 marks which release delivered each operation.
 
 ## 1. Architecture
 
@@ -586,7 +586,7 @@ classDiagram
 | **Alternatives** | 1. Validate and store directly in the CLI handlers. It's the fastest to write, but rules can only be tested by scripting the CLI, and a GUI would duplicate them. 2. Use a UI framework with built-in binding and validation (JavaFX properties). This ties the rules to the framework. 3. Four layers, with rules in self-validating domain records and services (chosen). |
 | **Decision** | Use four packages: `ui`, `application`, `domain` and `persistence`. Field rules live in the domain record constructors, so an invalid record cannot exist. Rules that span records live in the services. The CLI only parses text (dates, numbers, comma lists), calls a service and prints the result or the `Error:` message. |
 | **Consequences** | Every rule is covered by unit tests that never start the CLI. A GUI could reuse every service unchanged. Parsing text (for example "9am") is still the CLI's job, so the acceptance tests cover those messages. There are more classes than in a CLI-only design. |
-| **Validation evidence** | `StudentServiceTest`, `AvailabilityServiceTest` and `EventServiceTest` run without the UI. The domain package has no `java.io` or `java.nio` imports. Domain coverage is 98.2% and application coverage 96.8% of lines (`docs/test-report/coverage/`). `SchedulingServiceTest` and the rule tests also run without the UI. The CLI acceptance tests drive the same services through text input. |
+| **Validation evidence** | `StudentServiceTest`, `AvailabilityServiceTest` and `EventServiceTest` run without the UI. The domain package has no `java.io` or `java.nio` imports. At the P2 release, domain coverage is 98.4% and application coverage 99.2% of lines, including the scheduling and command packages (`docs/test-report/coverage/`). `SchedulingServiceTest` and the rule tests also run without the UI. The CLI acceptance tests drive the same services through text input. |
 
 ### ADR-002: One versioned JSON file, atomic saves, fail closed on bad data
 

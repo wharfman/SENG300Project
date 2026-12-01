@@ -1,0 +1,53 @@
+CampusPlan release P2
+=====================
+
+Tag:          p2
+Commit:       the commit tagged p2 on main
+Release date: 30 November 2026
+Due:          16 November 2026
+Team:         Ethan Bryant, Gavin Kyle, Matthew Hajas, Omar Almishri
+
+Delivered in P2
+---------------
+FR-04  Top five explained scheduling suggestions (Strategy rules)      Gavin Kyle      PR #6
+FR-05  Confirm a suggestion with revalidation; cancel with YES          Gavin Kyle      PR #7
+FR-06  PENDING, ACCEPTED and DECLINED responses                         Matthew Hajas   issue #10, PR #11
+FR-07  Event lists by date and status; roster CSV export                Matthew Hajas   issue #8, PR #9
+FR-08  Undo and redo (Command pattern)                                  Omar Almishri   PR #12
+Brief NFR-03 timing test and retained P2 data file
+
+FR-01 to FR-03 from P1 are unchanged apart from going through the undo history.
+Full list of changes: docs/changelog.md
+
+Build and test
+--------------
+Requires JDK 21 or newer. From the repository root:
+  ./mvnw test                     (mvnw.cmd test on Windows)
+  ./mvnw -q compile exec:java     run the application
+Result before tagging: 406 tests, 0 failures, 0 errors, 0 skipped.
+Coverage: domain 98.4%, application 99.2% of lines.
+Test and coverage reports for this release: docs/test-report/
+(generated with ./mvnw clean test surefire-report:report-only on JDK 24, Windows 11)
+
+Data
+----
+Data file:        data/campusplan.json (created on the first change; not committed)
+Format version:   2 (P1 version 1 files still load)
+Sample data:      sample-data/campusplan-sample.json, sample-data/campusplan-no-suggestion.json
+Retained P2 file: sample-data/campusplan-p2.json (kept unchanged for P3 migration tests)
+
+Documents
+---------
+docs/requirements.pdf      FR-01 to FR-03 use cases, acceptance criteria and team NFRs
+docs/requirements-p2.pdf   FR-04 to FR-08 use cases and Given/When/Then acceptance criteria
+docs/design.pdf            Architecture, interface contracts, patterns, ADR-001 to ADR-005
+docs/pattern_catalogue.pdf Strategy and Command
+docs/plan.pdf              Plan, risks, P2 retrospective, remaining defects, P3 plan
+docs/clarifications.pdf    Client questions, assumptions and unresolved risks
+docs/traceability.csv      Requirement to test mapping
+docs/changelog.md          Changes by release, with issue and pull request links
+
+Known issues
+------------
+No failing tests or known functional defects. Remaining gaps (D1 to D6) with
+severity are listed in docs/plan.md section 6.2.

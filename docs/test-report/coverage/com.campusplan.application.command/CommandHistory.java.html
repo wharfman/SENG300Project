@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>CommandHistory.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">CampusPlan</a> &gt; <a href="index.source.html" class="el_package">com.campusplan.application.command</a> &gt; <span class="el_source">CommandHistory.java</span></div><h1>CommandHistory.java</h1><pre class="source lang-java linenums">/*
+ * CommandHistory.java
+ *
+ * Application-layer invoker for the Command pattern: runs every user change and keeps
+ * the undo and redo stacks for the current session (FR-08).
+ */
+package com.campusplan.application.command;
+
+import com.campusplan.domain.ValidationException;
+
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.Objects;
+
+/**
+ * Runs user changes and lets the organizer undo and redo them, most recent first.
+ *
+ * &lt;ul&gt;
+ *   &lt;li&gt;Only commands that succeed are recorded. A command that throws leaves both stacks unchanged.&lt;/li&gt;
+ *   &lt;li&gt;Running a new command clears everything that could be redone.&lt;/li&gt;
+ *   &lt;li&gt;There is no limit on the number of changes kept, so at least 20 can always be undone.
+ *       Commands keep references to immutable records, so each one costs very little memory.&lt;/li&gt;
+ *   &lt;li&gt;If an undo or redo fails to save, the command stays where it was, so it can be tried again.&lt;/li&gt;
+ *   &lt;li&gt;The history belongs to one session and is never saved. Every change, undo and redo is
+ *       saved by the repositories as it happens, so quitting after an undo keeps the restored state.&lt;/li&gt;
+ * &lt;/ul&gt;
+ *
+ * &lt;p&gt;Read-only operations, exports and seed loading never go through the history.
+ */
+<span class="fc" id="L30">public class CommandHistory {</span>
+
+    /** Changes that can be undone, most recent on top. */
+<span class="fc" id="L33">    private final Deque&lt;Command&gt; undoStack = new ArrayDeque&lt;&gt;();</span>
+
+    /** Undone changes that can be redone, most recently undone on top. */
+<span class="fc" id="L36">    private final Deque&lt;Command&gt; redoStack = new ArrayDeque&lt;&gt;();</span>
+
+    /**
+     * Performs a change and records it so it can be undone. Clears the redo history.
+     *
+     * @param command the change to perform
+     * @throws com.campusplan.domain.ValidationException     if the change breaks a rule; nothing is recorded
+     * @throws com.campusplan.persistence.StorageException if the change cannot be saved; nothing is recorded
+     */
+    public void run(Command command) {
+<span class="fc" id="L46">        Objects.requireNonNull(command, &quot;command&quot;);</span>
+<span class="fc" id="L47">        command.execute();</span>
+<span class="fc" id="L48">        undoStack.push(command);</span>
+<span class="fc" id="L49">        redoStack.clear();</span>
+<span class="fc" id="L50">    }</span>
+
+    /**
+     * Undoes the most recent change that has not been undone yet.
+     *
+     * @return the description of the change that was undone
+     * @throws ValidationException                           if there is nothing to undo
+     * @throws com.campusplan.persistence.StorageException if the restored state cannot be saved; the change stays undoable
+     */
+    public String undo() {
+<span class="fc" id="L60">        Command command = undoStack.peek();</span>
+<span class="fc bfc" id="L61" title="All 2 branches covered.">        if (command == null) {</span>
+<span class="fc" id="L62">            throw new ValidationException(&quot;Nothing to undo.&quot;);</span>
+        }
+<span class="fc" id="L64">        command.undo();</span>
+<span class="fc" id="L65">        undoStack.pop();</span>
+<span class="fc" id="L66">        redoStack.push(command);</span>
+<span class="fc" id="L67">        return command.describe();</span>
+    }
+
+    /**
+     * Performs the most recently undone change again.
+     *
+     * @return the description of the change that was redone
+     * @throws ValidationException                           if there is nothing to redo
+     * @throws com.campusplan.persistence.StorageException if the change cannot be saved; it stays redoable
+     */
+    public String redo() {
+<span class="fc" id="L78">        Command command = redoStack.peek();</span>
+<span class="fc bfc" id="L79" title="All 2 branches covered.">        if (command == null) {</span>
+<span class="fc" id="L80">            throw new ValidationException(&quot;Nothing to redo.&quot;);</span>
+        }
+<span class="fc" id="L82">        command.execute();</span>
+<span class="fc" id="L83">        redoStack.pop();</span>
+<span class="fc" id="L84">        undoStack.push(command);</span>
+<span class="fc" id="L85">        return command.describe();</span>
+    }
+
+    /**
+     * Whether there is a change to undo.
+     *
+     * @return true if {@link #undo()} would not report &quot;Nothing to undo.&quot;
+     */
+    public boolean canUndo() {
+<span class="fc bfc" id="L94" title="All 2 branches covered.">        return !undoStack.isEmpty();</span>
+    }
+
+    /**
+     * Whether there is an undone change to redo.
+     *
+     * @return true if {@link #redo()} would not report &quot;Nothing to redo.&quot;
+     */
+    public boolean canRedo() {
+<span class="fc bfc" id="L103" title="All 2 branches covered.">        return !redoStack.isEmpty();</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.12.202403310830</span></div></body></html>

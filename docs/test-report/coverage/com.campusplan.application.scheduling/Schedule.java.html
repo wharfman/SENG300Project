@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>Schedule.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">CampusPlan</a> &gt; <a href="index.source.html" class="el_package">com.campusplan.application.scheduling</a> &gt; <span class="el_source">Schedule.java</span></div><h1>Schedule.java</h1><pre class="source lang-java linenums">/*
+ * Schedule.java
+ *
+ * Application-layer snapshot of the existing events and availability that the
+ * scheduling rules check each candidate against.
+ */
+package com.campusplan.application.scheduling;
+
+import com.campusplan.domain.Availability;
+import com.campusplan.domain.AvailabilityInterval;
+import com.campusplan.domain.Event;
+import com.campusplan.domain.EventStatus;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * What is already planned when suggestions are generated. Read-only: rules look things up
+ * here and never change it.
+ *
+ * @param events       every stored event, in any status
+ * @param availability each student's free time, keyed by student ID
+ */
+public record Schedule(List&lt;Event&gt; events, Map&lt;String, Availability&gt; availability) {
+
+    /** Copies both collections so the snapshot cannot change under the rules. */
+<span class="fc" id="L27">    public Schedule {</span>
+<span class="fc" id="L28">        events = List.copyOf(events);</span>
+<span class="fc" id="L29">        availability = Map.copyOf(availability);</span>
+<span class="fc" id="L30">    }</span>
+
+    /**
+     * A student's free time. A student with nothing recorded is never available.
+     *
+     * @param studentId ID of the student
+     * @return their availability, empty if none is recorded
+     */
+    public Availability availabilityOf(String studentId) {
+<span class="fc" id="L39">        return availability.getOrDefault(studentId, Availability.empty(studentId));</span>
+    }
+
+    /**
+     * SCHEDULED events whose time shares at least one minute with the slot. Adjacent events
+     * do not overlap, and only SCHEDULED events have a time.
+     *
+     * @param slot the candidate time
+     * @return the overlapping scheduled events, in stored order
+     */
+    public List&lt;Event&gt; scheduledOverlapping(AvailabilityInterval slot) {
+<span class="fc" id="L50">        return events.stream()</span>
+<span class="fc bfc" id="L51" title="All 4 branches covered.">                .filter(e -&gt; e.status() == EventStatus.SCHEDULED &amp;&amp; e.slot().overlaps(slot))</span>
+<span class="fc" id="L52">                .toList();</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.12.202403310830</span></div></body></html>

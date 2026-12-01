@@ -6,22 +6,30 @@
  */
 package com.campusplan.application;
 
+import com.campusplan.application.command.CommandHistory;
+import com.campusplan.application.command.SaveRecordCommand;
+import com.campusplan.domain.AttendanceResponse;
 import com.campusplan.domain.Availability;
 import com.campusplan.domain.AvailabilityInterval;
+import com.campusplan.domain.EventStatus;
 import com.campusplan.domain.ValidationException;
 import com.campusplan.persistence.AvailabilityRepository;
+import com.campusplan.persistence.EventRepository;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Availability operations used by the user interface. Interval rules are checked by
  * {@link AvailabilityInterval} and merging by {@link Availability}; this class adds the check
- * that the student exists. A rejected operation leaves storage unchanged.
+ * that the student exists. A rejected operation leaves storage unchanged. Every change goes
+ * through a {@link CommandHistory}, so it can be undone and redone (FR-08); adding time that is
+ * already covered changes nothing and is not recorded.
  *
- * &lt;p&gt;Rejecting edits that would invalidate ACCEPTED attendance is planned for P2 (FR-06),
- * when attendance responses are recorded.
+ * &lt;p&gt;Availability removals that would invalidate accepted attendance
+ * commitments are rejected before storage is updated.
  */
 public class AvailabilityService {
 
@@ -31,16 +39,39 @@ public class AvailabilityService {
     /** Used to check that a student exists before their availability is touched. */
     private final StudentService students;
 
+    /** Used to check accepted attendance commitments before removing availability. */
+    private final EventRepository events;
+
+    /** Runs every change so it can be undone and redone. */
+    private final CommandHistory history;
+
     /**
      * Creates a service over the given storage.
      *
      * @param repository availability storage
      * @param students   student lookup
+     * @param events     event storage
      */
-<span class="fc" id="L40">    public AvailabilityService(AvailabilityRepository repository, StudentService students) {</span>
-<span class="fc" id="L41">        this.repository = repository;</span>
-<span class="fc" id="L42">        this.students = students;</span>
-<span class="fc" id="L43">    }</span>
+    public AvailabilityService(AvailabilityRepository repository, StudentService students,
+                               EventRepository events) {
+<span class="fc" id="L57">        this(repository, students, events, new CommandHistory());</span>
+<span class="fc" id="L58">    }</span>
+
+    /**
+     * Creates a service over the given storage that records its changes in a shared history.
+     *
+     * @param repository availability storage
+     * @param students   student lookup
+     * @param events     event storage
+     * @param history    undo and redo history shared by every service in the session
+     */
+    public AvailabilityService(AvailabilityRepository repository, StudentService students,
+<span class="fc" id="L69">                               EventRepository events, CommandHistory history) {</span>
+<span class="fc" id="L70">        this.repository = repository;</span>
+<span class="fc" id="L71">        this.students = students;</span>
+<span class="fc" id="L72">        this.events = events;</span>
+<span class="fc" id="L73">        this.history = history;</span>
+<span class="fc" id="L74">    }</span>
 
     /**
      * Adds free time for a student, merging it with any overlapping or adjacent interval.
@@ -53,10 +84,12 @@ public class AvailabilityService {
      * @throws ValidationException if no student has the ID or the interval is invalid
      */
     public List&lt;AvailabilityInterval&gt; add(String studentId, LocalDate date, LocalTime start, LocalTime end) {
-<span class="fc" id="L56">        Availability current = current(studentId);</span>
-<span class="fc" id="L57">        Availability updated = current.with(new AvailabilityInterval(date, start, end));</span>
-<span class="fc" id="L58">        repository.save(updated);</span>
-<span class="fc" id="L59">        return updated.intervals();</span>
+<span class="fc" id="L87">        String id = students.get(studentId).id();</span>
+<span class="fc" id="L88">        AvailabilityInterval interval = new AvailabilityInterval(date, start, end);</span>
+<span class="fc" id="L89">        Optional&lt;Availability&gt; stored = repository.findByStudentId(id);</span>
+<span class="fc" id="L90">        Availability updated = stored.orElseGet(() -&gt; Availability.empty(id)).with(interval);</span>
+<span class="fc" id="L91">        store(&quot;Add availability for &quot; + id + &quot; on &quot; + describe(interval), stored, updated);</span>
+<span class="fc" id="L92">        return updated.intervals();</span>
     }
 
     /**
@@ -71,10 +104,33 @@ public class AvailabilityService {
      *                             or the student has no availability overlapping it
      */
     public List&lt;AvailabilityInterval&gt; remove(String studentId, LocalDate date, LocalTime start, LocalTime end) {
-<span class="fc" id="L74">        Availability current = current(studentId);</span>
-<span class="fc" id="L75">        Availability updated = current.without(new AvailabilityInterval(date, start, end));</span>
-<span class="fc" id="L76">        repository.save(updated);</span>
-<span class="fc" id="L77">        return updated.intervals();</span>
+<span class="fc" id="L107">        String id = students.get(studentId).id();</span>
+<span class="fc" id="L108">        AvailabilityInterval removed = new AvailabilityInterval(date, start, end);</span>
+<span class="fc" id="L109">        Optional&lt;Availability&gt; stored = repository.findByStudentId(id);</span>
+<span class="fc" id="L110">        Availability updated = stored.orElseGet(() -&gt; Availability.empty(id)).without(removed);</span>
+
+<span class="fc" id="L112">        List&lt;String&gt; conflicts = events.findAll().stream()</span>
+<span class="fc bfc" id="L113" title="All 2 branches covered.">                .filter(event -&gt; event.status() == EventStatus.SCHEDULED)</span>
+<span class="fc bfc" id="L114" title="All 2 branches covered.">                .filter(event -&gt; event.responses().get(id) == AttendanceResponse.ACCEPTED)</span>
+<span class="fc" id="L115">                .filter(event -&gt; event.slot().overlaps(removed))</span>
+<span class="pc bpc" id="L116" title="1 of 2 branches missed.">                .filter(event -&gt; !updated.isAvailable(</span>
+<span class="fc" id="L117">                        event.slot().date(),</span>
+<span class="fc" id="L118">                        event.slot().start(),</span>
+<span class="fc" id="L119">                        event.slot().end()))</span>
+<span class="fc" id="L120">                .map(event -&gt; event.id())</span>
+<span class="fc" id="L121">                .sorted()</span>
+<span class="fc" id="L122">                .toList();</span>
+
+<span class="fc bfc" id="L124" title="All 2 branches covered.">        if (!conflicts.isEmpty()) {</span>
+<span class="fc" id="L125">            throw new ValidationException(</span>
+                    &quot;Cannot remove availability for student &quot;
+                            + id
+                            + &quot;; conflicts with accepted events: &quot;
+<span class="fc" id="L129">                            + String.join(&quot;, &quot;, conflicts) + &quot;.&quot;);</span>
+        }
+
+<span class="fc" id="L132">        store(&quot;Remove availability for &quot; + id + &quot; on &quot; + describe(removed), stored, updated);</span>
+<span class="fc" id="L133">        return updated.intervals();</span>
     }
 
     /**
@@ -85,7 +141,7 @@ public class AvailabilityService {
      * @throws ValidationException if no student has the ID
      */
     public List&lt;AvailabilityInterval&gt; get(String studentId) {
-<span class="fc" id="L88">        return current(studentId).intervals();</span>
+<span class="fc" id="L144">        return current(studentId).intervals();</span>
     }
 
     /**
@@ -99,7 +155,35 @@ public class AvailabilityService {
      * @throws ValidationException if no student has the ID
      */
     public boolean isAvailable(String studentId, LocalDate date, LocalTime start, LocalTime end) {
-<span class="fc" id="L102">        return current(studentId).isAvailable(date, start, end);</span>
+<span class="fc" id="L158">        return current(studentId).isAvailable(date, start, end);</span>
+    }
+
+    /**
+     * Saves a student's new availability through the history, unless nothing changed.
+     *
+     * @param description what the change does
+     * @param stored      the availability stored before the change, if any
+     * @param updated     the availability after the change
+     */
+    private void store(String description, Optional&lt;Availability&gt; stored, Availability updated) {
+<span class="fc bfc" id="L169" title="All 2 branches covered.">        if (stored.isEmpty()) {</span>
+<span class="pc bpc" id="L170" title="1 of 2 branches missed.">            if (!updated.intervals().isEmpty()) {</span>
+<span class="fc" id="L171">                history.run(SaveRecordCommand.create(description, updated, repository::save,</span>
+<span class="fc" id="L172">                        a -&gt; repository.delete(a.studentId())));</span>
+            }
+<span class="fc bfc" id="L174" title="All 2 branches covered.">        } else if (!stored.get().equals(updated)) {</span>
+<span class="fc" id="L175">            history.run(SaveRecordCommand.replace(description, stored.get(), updated, repository::save));</span>
+        }
+<span class="fc" id="L177">    }</span>
+
+    /**
+     * Formats an interval as {@code 2026-11-03 13:00-15:30}.
+     *
+     * @param interval the interval
+     * @return the display text
+     */
+    private static String describe(AvailabilityInterval interval) {
+<span class="fc" id="L186">        return interval.date() + &quot; &quot; + interval.start() + &quot;-&quot; + interval.end();</span>
     }
 
     /**
@@ -110,8 +194,8 @@ public class AvailabilityService {
      * @throws ValidationException if no student has the ID
      */
     private Availability current(String studentId) {
-<span class="fc" id="L113">        String id = students.get(studentId).id();</span>
-<span class="fc" id="L114">        return repository.findByStudentId(id).orElseGet(() -&gt; Availability.empty(id));</span>
+<span class="fc" id="L197">        String id = students.get(studentId).id();</span>
+<span class="fc" id="L198">        return repository.findByStudentId(id).orElseGet(() -&gt; Availability.empty(id));</span>
     }
 }
 </pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.12.202403310830</span></div></body></html>

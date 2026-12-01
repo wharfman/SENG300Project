@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>Suggestion.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">CampusPlan</a> &gt; <a href="index.source.html" class="el_package">com.campusplan.application.scheduling</a> &gt; <span class="el_source">Suggestion.java</span></div><h1>Suggestion.java</h1><pre class="source lang-java linenums">/*
+ * Suggestion.java
+ *
+ * Application-layer result record: one room and time that could host an event,
+ * with who could attend and why the others cannot.
+ */
+package com.campusplan.application.scheduling;
+
+import com.campusplan.domain.AvailabilityInterval;
+
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * A valid candidate for an event. Showing a suggestion reserves nothing.
+ *
+ * @param roomId            the candidate room
+ * @param slot              the candidate date and time
+ * @param eligible          IDs of invitees who can attend, in invitee order
+ * @param ineligibleReasons why each other invitee cannot attend, keyed by student ID, in invitee order
+ */
+public record Suggestion(String roomId, AvailabilityInterval slot, List&lt;String&gt; eligible,
+                         Map&lt;String, String&gt; ineligibleReasons) {
+
+    /** Copies both collections, keeping their order. */
+<span class="fc" id="L28">    public Suggestion {</span>
+<span class="fc" id="L29">        eligible = List.copyOf(eligible);</span>
+<span class="fc" id="L30">        ineligibleReasons = Collections.unmodifiableMap(new LinkedHashMap&lt;&gt;(ineligibleReasons));</span>
+<span class="fc" id="L31">    }</span>
+
+    /**
+     * Number of invitees who can attend.
+     *
+     * @return the size of {@link #eligible()}
+     */
+    public int eligibleCount() {
+<span class="fc" id="L39">        return eligible.size();</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.12.202403310830</span></div></body></html>
