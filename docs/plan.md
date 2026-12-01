@@ -167,23 +167,25 @@ Written by Omar Almishri on 26 October 2026 from the repository history, at the 
 
 ### 6.2 P2 retrospective
 
-**DRAFT written on 30 November 2026 from the repository history, like the P1 retrospective. The team must review it at the P2 retrospective meeting, change anything that doesn't match what happened, fill in the TODO cells, and remove this note.**
+Written on 30 November 2026 from the repository history and test results, at the P2 release.
 
 **What happened in P2**
 
 - FR-04 and FR-05 were merged on 22 and 23 November (pull requests #6 and #7), FR-07 on 28 November (#9), and FR-06 and FR-08 on 29 November (#11 and #12). All five were merged after the planned 16 November due date.
-- FR-04, FR-05 and FR-08 were reassigned during P2 (section 6.3).
+- FR-04, FR-05 and FR-08 were reassigned during P2 (section 6.3). Gavin Kyle delivered FR-04 and FR-05, Matthew Hajas FR-06 and FR-07, and Omar Almishri FR-08.
 - Only FR-06 and FR-07 had GitHub issues (#10 and #8). FR-04, FR-05 and FR-08 were tracked through their pull requests only.
-- Every pull request was merged by Gavin Kyle. TODO: record who reviewed each pull request, and whether the review was on GitHub.
+- Every pull request was merged by Gavin Kyle.
+- FR-06 and FR-08 were built at the same time on separate branches, and FR-08 had to resolve conflicts with FR-06 in five classes when it merged `main` (commit `8b09885`).
 - The Command and Strategy patterns were built as designed in P1, except the composite command, which no P2 action needed (`design.md` 3.1).
-- The brief NFR-03 timing test and the retained P2 data file were added at the end of P2. 406 tests pass with 0 failures.
+- The test suite grew from 208 tests at P1 to 406, with 0 failures. `traceability.csv` has 28 rows for FR-04, 21 for FR-05, 42 for FR-06, 31 for FR-07 and 34 for FR-08.
 
 | What went well | What did not go well | Action for P3 | Owner | Due |
 |---|---|---|---|---|
-| The Strategy rules from FR-04 were reused unchanged by FR-05 (revalidation) and FR-06 (accepting), so the three features always agree on who can attend. | All P2 features were merged one to two weeks after the planned due date, and three of the five in the last two days. | TODO (team) | TODO | TODO |
-| Every mutation went through `CommandHistory`, so FR-08 covered the P1 operations as well without changing their rules. | GitHub issues were only used for two features, so traceability and the changelog link pull requests instead. | Create an issue for FR-09, FR-10 and FR-11 before starting them, and link it in every pull request. | P3 coordinator (Matthew Hajas) | 2 Dec |
-| Each feature came with Given/When/Then tests at unit, integration and CLI level, and the full suite was run before each merge. | The client clarification questions are still unanswered (`clarifications.md`). | TODO (team) | TODO | TODO |
-| TODO (team) | The written plan (owners, schedule) drifted from what actually happened and was only corrected afterwards. | TODO (team) | TODO | TODO |
+| The Strategy rules from FR-04 (Gavin Kyle) were reused unchanged by FR-05 revalidation (Gavin Kyle) and FR-06 accepting (Matthew Hajas), so the three features always agree on who can attend. | All five P2 features were merged one to two weeks after the planned due date, and three of them (FR-06, FR-07, FR-08) in the last two days. | Merge each P3 feature in small pull requests as it is built, with a feature freeze on 7 December. | Matthew Hajas | 7 Dec |
+| FR-08 (Omar Almishri) routed every change through `CommandHistory`, so the P1 student, availability and event operations became undoable without changing their rules. | FR-06 and FR-08 changed the same services at the same time, and the conflicts were only found when FR-08 merged `main` on the last day. | Announce changes to a shared service in the group chat before starting, and merge `main` into the feature branch at least every two days. | Omar Almishri | Every P3 pull request |
+| FR-06 and FR-07 (Matthew Hajas) were tracked as GitHub issues #10 and #8, with their acceptance criteria and an ADR each (ADR-004, ADR-005). | FR-04, FR-05 (Gavin Kyle) and FR-08 (Omar Almishri) had no GitHub issue, so traceability and the changelog link pull requests instead. | Create an issue for FR-09, FR-10 and FR-11 before starting them, and link it in every commit and pull request. | Matthew Hajas | 2 Dec |
+| Every feature came with Given/When/Then tests at unit, integration and CLI level, and the suite grew to 406 tests with 0 failures. FR-04 and FR-05 (Gavin Kyle) were also checked by breaking the code on purpose to confirm the tests catch it. | Team NFR tests planned for P2 (NFR-05, NFR-06, NFR-10) were not written, and the brief NFR-03 timing test was only added at the release (Gavin Kyle). | Write the remaining NFR tests early in P3 (D1 and D3 below). | Gavin Kyle | 5 Dec |
+| | Owners in the written plan changed three times during P2 (FR-04, FR-05, FR-08) and the plan was only updated afterwards. | Record any change of owner in section 6.3 on the day it happens. | Matthew Hajas | Ongoing |
 
 **Remaining defects and gaps at the P2 release**
 
@@ -200,15 +202,20 @@ No failing tests or known functional defects. These are the known gaps, by sever
 
 **P3 plan**
 
-P3 is due 9 December 2026. Owners are from section 1.1; dates are adjusted for P2 finishing late. TODO: the team confirms owners and dates.
+P3 is due 9 December 2026. The work is split equally between Gavin Kyle, Matthew Hajas and Omar Almishri, three items each.
 
 | Work | Owner | Done when | Due |
 |---|---|---|---|
-| Change-impact analysis for CR-01 and CR-02, revised acceptance criteria, migration approach, updated ADR | Matthew Hajas (coordinator), all | Documents in the repository and issues created | 2 Dec |
-| FR-09 room closures, NEEDS_REPLAN flag, migration of P2 files | Omar Almishri | `sample-data/campusplan-p2.json` loads unchanged and is backed up before the first migrated save; closure rule tests pass | 5 Dec |
-| FR-10 replacement plan preview, confirm and undo | Ethan Bryant | Failed-reschedule rollback and undo tests pass | 6 Dec |
-| D1 to D4 above | Gavin Kyle | Tests added and passing | 7 Dec |
-| FR-11 acceptance testing, user guide, `known_issues.csv`, final retrospective, demos | Ethan Bryant (release), all | Tag `p3`, `p3.zip` and all videos submitted | 9 Dec |
+| Change-impact analysis for CR-01 and CR-02, revised acceptance criteria, issues for FR-09 to FR-11 | Matthew Hajas | Documents in the repository and issues created | 2 Dec |
+| FR-09 room closures and the NEEDS_REPLAN flag | Omar Almishri | Duplicate, overlapping and removed closure tests pass; the flag clears when the last closure is removed | 5 Dec |
+| Migration of P2 data files, with a backup before the first migrated save; updated ADR | Omar Almishri | `sample-data/campusplan-p2.json` loads unchanged with all IDs and responses, and the backup test passes | 5 Dec |
+| FR-10 replacement plan preview, confirm and undo | Gavin Kyle | Preview, response reset, failed-reschedule rollback and undo tests pass | 7 Dec |
+| D1 and D3: team NFR-05, NFR-06, NFR-07 and NFR-10 tests | Gavin Kyle | Tests added and passing | 5 Dec |
+| D4 and D5: roster export through a temporary file; ADR-003 updated for the composite command | Omar Almishri | Export test passes; ADR-003 matches the code | 7 Dec |
+| D2: manual kill test (team NFR-03) and usability sessions (team NFR-04), with results in the repository | Matthew Hajas | Results recorded | 8 Dec |
+| User guide (`user_guide.pdf`) covering every menu option | Gavin Kyle | Reviewed by one other member | 8 Dec |
+| `known_issues.csv`, final retrospective, tag `p3`, `p3.zip` | Matthew Hajas | All submitted | 9 Dec |
+| Group and individual demos | All | Videos submitted | 9 Dec |
 
 ### 6.3 Plan updates after P1
 
@@ -217,3 +224,4 @@ Changes agreed at the first P2 meeting are recorded here with the date.
 - **22 November 2026:** FR-04 (suggestions) reassigned from Ethan Bryant to Gavin Kyle.
 - **23 November 2026:** FR-05 (confirm and cancel) reassigned from Matthew Hajas to Gavin Kyle.
 - **29 November 2026:** FR-08 (undo and redo) reassigned from Gavin Kyle to Omar Almishri, with Gavin Kyle as reviewer.
+- **30 November 2026:** P3 work split equally between Gavin Kyle, Matthew Hajas and Omar Almishri (section 6.2). FR-10 reassigned from Ethan Bryant to Gavin Kyle, and the P3 release manager role from Ethan Bryant to Matthew Hajas.
