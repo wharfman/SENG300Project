@@ -6,9 +6,12 @@
  */
 package com.campusplan.persistence;
 
+import com.campusplan.domain.AttendanceResponse;
 import com.campusplan.domain.Availability;
+import com.campusplan.domain.AvailabilityInterval;
 import com.campusplan.domain.Event;
 import com.campusplan.domain.EventDetails;
+import com.campusplan.domain.EventStatus;
 import com.campusplan.domain.Room;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -36,6 +39,13 @@ class SampleDataTest {
 
     /** Same data, but E001 needs all six invitees, so it has no valid suggestion. */
     private static final Path NO_SUGGESTION = Path.of("sample-data", "campusplan-no-suggestion.json");
+
+    /**
+     * A data file saved by the P2 release (format version 2), kept unchanged so later
+     * releases can prove they still load it. Built from the first sample by scheduling E001,
+     * E002 and E003, recording responses on E001, cancelling E002 and creating draft E004.
+     */
+    private static final Path P2_FILE = Path.of("sample-data", "campusplan-p2.json");
 
     /** Bundled copies of the two samples, offered on first start. */
     private static final Path BUNDLED = Path.of("src", "main", "resources", "seed");
@@ -121,6 +131,30 @@ class SampleDataTest {
         assertEquals(6, capstone.details().minimumAttendance());
         assertEquals(5, bestEligibleCount(store, capstone));
         assertFalse(bestEligibleCount(store, capstone) >= capstone.details().minimumAttendance());
+    }
+
+    @Test
+    @DisplayName("Given the retained P2 file, when loaded, then every status, room reservation and response is restored and the file is not changed")
+    void p2FileLoadsUnchanged() throws IOException {
+        byte[] before = Files.readAllBytes(P2_FILE);
+
+        JsonDataStore store = open(P2_FILE);
+
+        assertTrue(Files.readString(P2_FILE).contains("\"formatVersion\" : 2"));
+        assertEquals(12, store.students().findAll().size());
+        Event capstone = store.events().findById("E001").orElseThrow();
+        assertEquals(EventStatus.SCHEDULED, capstone.status());
+        assertEquals("R01", capstone.roomId());
+        assertEquals(new AvailabilityInterval(LocalDate.of(2026, 11, 2), LocalTime.of(13, 0), LocalTime.of(15, 0)),
+                capstone.slot());
+        assertEquals(AttendanceResponse.ACCEPTED, capstone.responses().get("S001"));
+        assertEquals(AttendanceResponse.ACCEPTED, capstone.responses().get("S002"));
+        assertEquals(AttendanceResponse.DECLINED, capstone.responses().get("S003"));
+        assertEquals(AttendanceResponse.PENDING, capstone.responses().get("S004"));
+        assertEquals(EventStatus.CANCELLED, store.events().findById("E002").orElseThrow().status());
+        assertEquals("R02", store.events().findById("E003").orElseThrow().roomId());
+        assertEquals(EventStatus.DRAFT, store.events().findById("E004").orElseThrow().status());
+        assertArrayEquals(before, Files.readAllBytes(P2_FILE));
     }
 
     @Test

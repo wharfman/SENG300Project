@@ -140,6 +140,7 @@ FR-03,"AC-01.11: sample has >=12 students, >=6 varied rooms, 7 days of availabil
 FR-03,AC-01.12: schedulable sample loads and E001 has 5 of 6 eligible (minimum 4),,sample-data/campusplan-sample.json,SampleDataTest#sampleHasValidSuggestion,integration,P1,Pass
 FR-03,AC-01.12: no-suggestion sample loads and E001 cannot reach minimum 6,,sample-data/campusplan-no-suggestion.json,SampleDataTest#noSuggestionFileHasNone,integration,P1,Pass
 FR-03,AC-01.12: bundled seeds are identical to sample-data files,,src/main/java/com/campusplan/Main.java,SampleDataTest#bundledSeedsMatchSamples,integration,P1,Pass
+FR-03,"Retained P2 file (format version 2) loads with every status, room reservation and response, and is not changed",,sample-data/campusplan-p2.json,SampleDataTest#p2FileLoadsUnchanged,integration,P2,Pass
 FR-03,AC-01.13: cut-off file error names line and column,,src/main/java/com/campusplan/persistence/JsonDataStore.java,JsonDataStoreTest#corruptFileErrorNamesLineAndColumn,integration,P1,Pass
 FR-03,"AC-01.13/AC-01.14: malformed, empty, null or array file rejected, file unchanged",,src/main/java/com/campusplan/persistence/JsonDataStore.java,JsonDataStoreTest#rejectsCorruptFileWithoutChangingIt,integration,P1,Pass
 FR-03,AC-01.14: corrupt file at startup is not overwritten,,src/main/java/com/campusplan/ui/CampusPlanCli.java,CampusPlanCliPlanningAcceptanceTest#corruptFileIsNotOverwritten,acceptance,P1,Pass
@@ -327,6 +328,7 @@ NFR-04,First-time users complete UAT tasks unaided,,,,manual,P2,Planned
 NFR-05,Error messages: one Error: line of 120 characters or fewer,,,,planned,P2,Planned
 NFR-06,"CLI never crashes on 1,000 random inputs",,,,planned,P2,Planned
 NFR-07,"Responsive with 200 students, 2,000 intervals and 100 events",,,,planned,P2,Planned
+NFR-07,"Brief NFR-03: suggestions for 20 invitees, 20 rooms, a 7-day window and 100 existing events finish within 2 seconds, 10 of 10 runs",,src/main/java/com/campusplan/application/scheduling/SchedulingService.java,SchedulingPerformanceTest#nfr03SuggestionsFinishWithinTwoSeconds,performance,P2,Pass
 NFR-08,"Builds and runs offline on Windows, macOS and Linux with Java 21",,,,manual,P1,Partial: verified on Windows 11 with JDK 21
 NFR-09,UTF-8 JSON with a format version; newer versions refused,,,JsonDataStoreTest#savesUtf8; JsonDataStoreTest#rejectsUnknownFormatVersion,integration,P1,Pass
 NFR-10,Same input gives the same output in 10 of 10 runs,,,,planned,P2,Planned

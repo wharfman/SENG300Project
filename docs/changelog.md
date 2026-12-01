@@ -1,0 +1,34 @@
+# Changelog
+
+All notable changes to CampusPlan, by release. Each entry links the GitHub issue (where one exists) and the pull request that delivered it. Repository: <https://github.com/wharfman/SENG300Project>.
+
+Only FR-06 and FR-07 were tracked as GitHub issues in P2. FR-04, FR-05 and FR-08 were tracked through their pull requests only, so those entries link the pull request.
+
+## [p2] - 2026-11-30
+
+### Added
+
+- **FR-04 Scheduling suggestions.** Option 14 shows the top five rooms and times for a draft event. Each suggestion lists the eligible invitees and the reason each other invitee can't attend. When nothing qualifies, it shows how many candidates were rejected for the room and how many for attendance. Rules are separate Strategy classes (`CapacityRule`, `FeatureRule`, `RoomFreeRule`, `AvailabilityRule`, `NoConflictRule`). Pull request [#6](https://github.com/wharfman/SENG300Project/pull/6).
+- **FR-05 Confirm and cancel.** Option 15 schedules a chosen suggestion after checking it again against the current data, reserving the room and time. A stale suggestion is rejected and nothing changes. Option 16 cancels a scheduled event after the organizer types `YES`: the record and responses are kept, the room is released, and the event can't be scheduled again. Pull request [#7](https://github.com/wharfman/SENG300Project/pull/7).
+- **FR-07 Event lists and roster export.** Option 13 filters events by date and status. Option 18 exports an event's roster as UTF-8 CSV with the header `student_id,name,email,response`, quoting commas, quotes and line breaks, and refusing to overwrite an existing file. Issue [#8](https://github.com/wharfman/SENG300Project/issues/8), pull request [#9](https://github.com/wharfman/SENG300Project/pull/9).
+- **FR-06 Attendance responses.** Option 17 records PENDING, ACCEPTED or DECLINED for an invitee of a scheduled event. ACCEPTED needs full availability and no overlapping accepted event. Removing availability that an ACCEPTED response depends on is rejected and names the events. Viewing a scheduled event shows the eligible count separately from the response counts. Issue [#10](https://github.com/wharfman/SENG300Project/issues/10), pull request [#11](https://github.com/wharfman/SENG300Project/pull/11).
+- **FR-08 Undo and redo.** Options 19 and 20 undo and redo every successful change in the session, through the Command pattern (`Command`, `CommandHistory`, `SaveRecordCommand`). A new change clears redo. Failed changes and exports are not recorded. Undoing a confirmation restores DRAFT and frees the room. Pull request [#12](https://github.com/wharfman/SENG300Project/pull/12).
+- **Brief NFR-03 timing test.** `SchedulingPerformanceTest` checks that suggestions for 20 invitees, 20 rooms, a 7-day window and 100 existing events finish within 2 seconds, over 10 runs.
+- **Retained P2 data file.** `sample-data/campusplan-p2.json`, saved by the P2 application with scheduled, cancelled and draft events and recorded responses, plus `SampleDataTest#p2FileLoadsUnchanged`. P3 will use it to test migration.
+- **Documents.** `pattern_catalogue.md` and `.pdf`, this changelog, P2 use cases and acceptance criteria (`requirements-p2.md`), and updates to `design.md` (interface contracts 2.2 to 2.5, patterns, ADR-003 to ADR-005), `plan.md`, `traceability.csv` and the test strategy.
+
+### Changed
+
+- **Data file format version 2.** A SCHEDULED event stores its `roomId` and `slot`. Version 1 files from P1 still load and are saved as version 2 after the next change. A scheduled event that refers to an unknown room is rejected on load. Pull request [#7](https://github.com/wharfman/SENG300Project/pull/7).
+- **Viewing an event** shows its room and time once scheduled, and the eligible and response counts (pull requests [#7](https://github.com/wharfman/SENG300Project/pull/7) and [#11](https://github.com/wharfman/SENG300Project/pull/11)).
+- **Every change goes through `CommandHistory`**, including the P1 student, availability and draft event operations, so they can be undone. Pull request [#12](https://github.com/wharfman/SENG300Project/pull/12).
+- **Plan:** FR-04 and FR-05 were reassigned to Gavin Kyle and FR-08 to Omar Almishri (`plan.md` section 6.3).
+
+## [p1] - 2026-10-26
+
+### Added
+
+- **FR-01 Students and rooms.** Add, edit, view and search students with duplicate emails rejected ignoring case; list and filter the 7-room catalogue by capacity and features. Pull request [#2](https://github.com/wharfman/SENG300Project/pull/2).
+- **FR-02 Availability and draft events.** Add and remove free time in 30-minute steps within 08:00-22:00, merged per date; create, edit, view and list draft events. Pull request [#5](https://github.com/wharfman/SENG300Project/pull/5).
+- **FR-03 Storage and sample data.** One versioned JSON data file saved after every change through a temporary file; corrupt or newer files refused without being changed, with the option to set them aside; two sample datasets offered on first start. Pull request [#5](https://github.com/wharfman/SENG300Project/pull/5).
+- Project skeleton with the Maven Wrapper and JUnit 5 (pull request [#1](https://github.com/wharfman/SENG300Project/pull/1)); README, requirements, design, plan, clarifications, traceability and test report (pull requests [#3](https://github.com/wharfman/SENG300Project/pull/3) and [#4](https://github.com/wharfman/SENG300Project/pull/4)).

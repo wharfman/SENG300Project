@@ -1,8 +1,8 @@
-# Client Clarifications (P1)
+# Client Clarifications (P1, updated for P2)
 
 The brief asks for at least five clarification questions to the client (the TA), with the answers, our assumptions and unresolved risks.
 
-**Status at the P1 release:** the questions below were written by the team at the end of P1 and have not yet been asked or answered. P1 is built on the assumptions in the third column. The questions will be asked at the week 4 tutorial and the answers added here; any answer that differs from an assumption becomes an issue with a test and a `traceability.csv` update.
+**Status at the P2 release:** the questions below were written by the team at the end of P1 and have not been answered. P1 and P2 are built on the assumptions in the third column. If an answer is received later and differs from an assumption, it becomes an issue with a test and a `traceability.csv` update.
 
 | # | Question for the client | Assumption used in P1 | Where it shows in the code |
 |---|---|---|---|
@@ -18,5 +18,5 @@ The brief asks for at least five clarification questions to the client (the TA),
 ## Unresolved risks
 
 - **All eight assumptions are unconfirmed.** If the client disagrees with one, the related code, tests and acceptance criteria change in P2.
-- **Ranking details (P2).** The brief defines the tie-break order, but not how "unused seats" is counted when fewer invitees are eligible than invited. For FR-04 we used room capacity minus the number of invitees (`SchedulingService.suggest`), but we still need to confirm this with the client.
-- **Availability edits and ACCEPTED responses (P2).** It is not yet clear whether removing availability that only partly overlaps an accepted event should also be rejected. We plan to reject any overlap and name the affected events.
+- **Ranking details (P2).** The brief defines the tie-break order, but not how "unused seats" is counted when fewer invitees are eligible than invited. FR-04 uses room capacity minus the number of invitees (`SchedulingService.suggest`), because the room has to seat every invitee anyway (capacity rule). This is in AC-08.8 of `requirements-p2.md` and tested by `SchedulingServiceTest`. It still needs to be confirmed with the client.
+- **Availability edits and ACCEPTED responses (P2).** The brief doesn't say whether removing availability that only partly overlaps an accepted event should also be rejected. FR-06 rejects any removal that would leave an ACCEPTED booking not fully covered, and names the affected events (`AvailabilityService.remove`, AC-11.10 in `requirements-p2.md`). It still needs to be confirmed with the client.

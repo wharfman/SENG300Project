@@ -21,7 +21,8 @@
 | Integration | `JsonRoomRepositoryTest` | Room catalogue JSON parsed with Jackson, and checks across the whole catalogue (duplicate IDs and names, malformed or empty JSON, missing file) |
 | Integration | `RoomCatalogueIntegrationTest` | `RoomService` working over the real seed catalogue loaded by `JsonRoomRepository` |
 | Integration | `JsonDataStoreTest` | Real JSON round trips in JUnit temporary folders: IDs kept, UTF-8, corrupt and invalid files rejected without change, line and column in errors, failed and interrupted saves, unchanged saves not written, setting a corrupt file aside, seed loading, scheduled events saved with their room and time (format version 2), version 1 files still loading, and a scheduled event with an unknown room rejected |
-| Integration | `SampleDataTest` | Both files in `sample-data/` load, meet the size rules, and have (or lack) a valid suggestion as documented |
+| Integration | `SampleDataTest` | Both sample files in `sample-data/` load, meet the size rules, and have (or lack) a valid suggestion as documented; the retained P2 file loads with every status, reservation and response, unchanged |
+| Performance | `SchedulingPerformanceTest` | Brief NFR-03: suggestions for 20 invitees, 20 rooms, a 7-day window and 100 existing events finish within 2 seconds, checked in 10 repeated runs |
 | Acceptance | `CampusPlanCliAcceptanceTest` | End-user scenarios from UC-02 and UC-03, run by typing operator input into the CLI and checking the printed output |
 | Acceptance | `CampusPlanCliPlanningAcceptanceTest` | UC-01 and UC-04 to UC-07 through the CLI over a real data file, including the P1 demo: add students, duplicate rejected, availability, room filter, draft, restart |
 | Acceptance | `CampusPlanCliPlanningAcceptanceTest` (FR-07) | Event filtering by date and status, combined filters, invalid filter inputs, CSV export through the CLI, invalid event IDs and destination paths, prevention of overwriting and continued CLI operation after rejected inputs |
@@ -75,6 +76,7 @@ Each test has a Given/When/Then `@DisplayName` describing the scenario it checks
 
 - **Seed catalogue.** `src/main/resources/seed/rooms.json` (7 rooms) is used by the integration and acceptance tests. Expected results come from the examples in `Requirements.pdf`, for example capacity 6 with a whiteboard gives R01, R02, R04 and R06.
 - **Sample datasets.** `sample-data/campusplan-sample.json` and `sample-data/campusplan-no-suggestion.json`, also bundled under `src/main/resources/seed/`.
+- **Retained P2 file.** `sample-data/campusplan-p2.json`, a format version 2 file saved by the real application, kept for P3 migration tests.
 - **Inline data.** Unit and catalogue-validation tests build their rooms and JSON inside the test, so each case shows exactly the input it checks.
 - **Fresh state.** Every test starts with no students and, for file tests, an empty JUnit temporary folder, so tests don't depend on each other or on the order they run in.
 

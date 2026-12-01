@@ -81,6 +81,8 @@ When CampusPlan starts and there is no data file, it says so and offers:
 2. **Sample data where no meeting can be scheduled.** `sample-data/campusplan-no-suggestion.json`: identical, except E001 needs all six invitees. S006 is never free in its window, so no room and time qualifies.
 3. **Start with no data.** Nothing is written until the first change. Pressing Enter also chooses this.
 
+`sample-data/campusplan-p2.json` is not offered at startup. It is a data file saved by the P2 release (format version 2), kept unchanged so P3 can test that it still loads. It was made from the first sample by scheduling E001, E002 and E003, recording responses on E001, cancelling E002 and creating draft E004. To open it, copy it and pass the copy as the data file: `./mvnw -q compile exec:java -Dexec.args="path/to/copy.json"`.
+
 Seed data can only be loaded into an empty application. It is never offered again once data exists. To load it again, reset as described below.
 
 Every room in a catalogue or data file must satisfy these rules:
@@ -146,8 +148,8 @@ Repository layout:
 src/main/java/       Application source, by layer
 src/main/resources/  Built-in room catalogue and bundled sample datasets (seed/)
 src/test/java/       Tests, same package structure as src/main/java
-sample-data/         Sample datasets: one where a meeting can be scheduled, one where none can
-docs/                Requirements, design, plan, traceability.csv, test-report/, release.txt
+sample-data/         Sample datasets (one where a meeting can be scheduled, one where none can) and the retained P2 file
+docs/                Requirements, design, plan, pattern catalogue, changelog, traceability.csv, test-report/, release.txt
 data/                Created at runtime for the data file (not committed)
 pom.xml              Maven build file
 ```
