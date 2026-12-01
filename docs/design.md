@@ -1,6 +1,6 @@
-# CampusPlan Design (P1)
+# CampusPlan Design (P2)
 
-This document describes the delivered P1 code (FR-01 to FR-03), the P2 work implemented so far (FR-04 suggestions, FR-05 scheduling and cancelling, FR-07 event filtering and roster export), and the contracts the team agreed for the rest of P2. Every class in section 1 exists in `src/main/java`. Section 2 marks which operations are delivered and which are agreed for later releases.
+This document describes the delivered code at the P2 release: P1 (FR-01 to FR-03) and P2 (FR-04 suggestions, FR-05 scheduling and cancelling, FR-06 attendance responses, FR-07 event filtering and roster export, and FR-08 undo and redo). Every class in section 1 exists in `src/main/java`. Section 2 marks which release delivered each operation.
 
 ## 1. Architecture
 

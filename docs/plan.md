@@ -6,12 +6,12 @@ Team members: Ethan Bryant, Gavin Kyle, Matthew Hajas, Omar Almishri.
 
 ### 1.1 Roles per iteration
 
-The brief requires coordination and release duties to rotate between iterations. Each member owns at least one feature through implementation, tests and integration, and reviews at least one teammate pull request per iteration. P1 roles record who did the work; P2 and P3 roles are the plan.
+The brief requires coordination and release duties to rotate between iterations. Each member owns at least one feature through implementation, tests and integration, and reviews at least one teammate pull request per iteration. P1 roles record who did the work; P2 and P3 roles are the plan. Feature owners show who delivered each P1 and P2 feature and who owns each P3 feature; changes are recorded in section 6.3.
 
 | Role | P1 (weeks 1-3) | P2 (weeks 4-6) | P3 (weeks 7-9) |
 |---|---|---|---|
 | Coordinator (meetings, issue board, TA contact) | Gavin Kyle | Ethan Bryant | Matthew Hajas |
-| Release manager (tag, `release.txt`, zip, demo video) | Omar Almishri | Matthew Hajas | Ethan Bryant |
+| Release manager (tag, `release.txt`, zip, demo video) | Omar Almishri | Matthew Hajas | Matthew Hajas |
 | Requirements and traceability owner | Gavin Kyle | Omar Almishri | Gavin Kyle |
 
 | Feature ownership | Owner | Reviewer |
@@ -19,13 +19,13 @@ The brief requires coordination and release duties to rotate between iterations.
 | FR-01 Students and room catalogue | Gavin Kyle | Omar Almishri |
 | FR-02 Availability and draft events | Omar Almishri | Gavin Kyle |
 | FR-03 Storage and sample data | Omar Almishri | Gavin Kyle |
-| FR-04 Suggestions (Strategy rules) | Ethan Bryant | Omar Almishri |
-| FR-05 Confirm and cancel | Matthew Hajas | Ethan Bryant |
-| FR-06 Responses | Ethan Bryant | Matthew Hajas |
+| FR-04 Suggestions (Strategy rules) | Gavin Kyle | Omar Almishri |
+| FR-05 Confirm and cancel | Gavin Kyle | Ethan Bryant |
+| FR-06 Responses | Matthew Hajas | Gavin Kyle |
 | FR-07 Event lists and roster CSV | Matthew Hajas | Gavin Kyle |
 | FR-08 Undo/redo (Command) | Omar Almishri | Gavin Kyle |
 | FR-09 CR-01 Closures and migration | Omar Almishri | Matthew Hajas |
-| FR-10 CR-02 Replacement plans | Ethan Bryant | Gavin Kyle |
+| FR-10 CR-02 Replacement plans | Gavin Kyle | Omar Almishri |
 | FR-11 Final integration, user guide | All, led by the P3 release manager | - |
 
 ### 1.2 Working agreement
@@ -223,5 +223,6 @@ Changes agreed at the first P2 meeting are recorded here with the date.
 
 - **22 November 2026:** FR-04 (suggestions) reassigned from Ethan Bryant to Gavin Kyle.
 - **23 November 2026:** FR-05 (confirm and cancel) reassigned from Matthew Hajas to Gavin Kyle.
+- **29 November 2026:** FR-06 (responses) delivered by Matthew Hajas instead of Ethan Bryant (issue #10).
 - **29 November 2026:** FR-08 (undo and redo) reassigned from Gavin Kyle to Omar Almishri, with Gavin Kyle as reviewer.
 - **30 November 2026:** P3 work split equally between Gavin Kyle, Matthew Hajas and Omar Almishri (section 6.2). FR-10 reassigned from Ethan Bryant to Gavin Kyle, and the P3 release manager role from Ethan Bryant to Matthew Hajas.
