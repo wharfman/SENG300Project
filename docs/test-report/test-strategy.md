@@ -82,20 +82,25 @@ Each test has a Given/When/Then `@DisplayName` describing the scenario it checks
 
 ## Coverage
 
-`./mvnw test` writes a JaCoCo report to `target/site/jacoco/index.html`. The copy for this release is in `coverage/`.
+`./mvnw test` writes a JaCoCo report to `target/site/jacoco/index.html`. The copy for this release (P2, 406 tests, 0 failures) is in `coverage/`, and the test results are in `reports/surefire.html`. Both were generated with `./mvnw clean test surefire-report:report-only`.
 
 | Package | Line coverage | Branch coverage |
 |---|---|---|
-| `domain` | 98.2% | 92.4% |
-| `application` | 96.8% | 83.3% |
-| `persistence` | 90.8% | 83.9% |
-| `ui` | 97.0% | 89.1% |
+| `domain` | 98.4% | 94.5% |
+| `application` | 98.2% | 89.4% |
+| `application.scheduling` | 100% | 98.2% |
+| `application.command` | 100% | 100% |
+| `persistence` | 89.9% | 85.3% |
+| `ui` | 97.7% | 90.8% |
 | `com.campusplan` (`Main`) | 0% | 0% |
+
+The whole application layer (all three packages) has 99.2% line coverage.
 
 Uncovered code and why:
 
 - **`Main`** only wires the layers together and reads `System.in`. Each piece it calls is tested directly (`JsonDataStore`, `CorruptDataPrompt`, `CampusPlanCli`, the sample files). The full start-up path is checked by the demo run.
 - **I/O failure branches** in `JsonDataStore` and `JsonRoomRepository` (an `IOException` while reading a file that exists, or while renaming a file being set aside) need a failing disk to reach. The failed-save path that matters for AC-07.6 is tested.
 - **Null-argument guards** in domain constructors, such as a null response map or a null availability list, are defensive; the CLI never passes null.
+- **`delete` in the in-memory repositories** is only called when undoing a create. Undo of a create is tested over the real data file (`UndoRedoIntegrationTest`), not over the in-memory repositories.
 - **`SeedLoader.NONE.load`** throws if called; the CLI never calls it, because `canLoad()` is false.
 - **`AvailabilityService.remove`** includes a defensive check of the resulting availability before rejecting a removal that overlaps an accepted commitment. The branch where full availability remains after an overlapping removal is not exercised because normal interval subtraction removes coverage within that overlap.

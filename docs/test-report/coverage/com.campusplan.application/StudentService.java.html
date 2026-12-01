@@ -6,6 +6,8 @@
  */
 package com.campusplan.application;
 
+import com.campusplan.application.command.CommandHistory;
+import com.campusplan.application.command.SaveRecordCommand;
 import com.campusplan.domain.Student;
 import com.campusplan.domain.ValidationException;
 import com.campusplan.persistence.StudentRepository;
@@ -16,20 +18,35 @@ import java.util.Locale;
 /**
  * Student operations used by the user interface. Field rules are checked by {@link Student};
  * this class adds ID generation and email uniqueness. A rejected operation leaves storage unchanged.
+ * Every change goes through a {@link CommandHistory}, so it can be undone and redone (FR-08).
  */
 public class StudentService {
 
     /** Where students are stored. */
     private final StudentRepository repository;
 
+    /** Runs every change so it can be undone and redone. */
+    private final CommandHistory history;
+
     /**
      * Creates a service over the given storage.
      *
      * @param repository student storage
      */
-<span class="fc" id="L30">    public StudentService(StudentRepository repository) {</span>
-<span class="fc" id="L31">        this.repository = repository;</span>
-<span class="fc" id="L32">    }</span>
+    public StudentService(StudentRepository repository) {
+<span class="fc" id="L37">        this(repository, new CommandHistory());</span>
+<span class="fc" id="L38">    }</span>
+
+    /**
+     * Creates a service over the given storage that records its changes in a shared history.
+     *
+     * @param repository student storage
+     * @param history    undo and redo history shared by every service in the session
+     */
+<span class="fc" id="L46">    public StudentService(StudentRepository repository, CommandHistory history) {</span>
+<span class="fc" id="L47">        this.repository = repository;</span>
+<span class="fc" id="L48">        this.history = history;</span>
+<span class="fc" id="L49">    }</span>
 
     /**
      * Creates and stores a new student with a generated ID.
@@ -40,10 +57,11 @@ public class StudentService {
      * @throws ValidationException if a field is invalid or the email is already used
      */
     public Student create(String name, String email) {
-<span class="fc" id="L43">        Student student = new Student(nextId(), name, email);</span>
-<span class="fc" id="L44">        ensureEmailUnused(student.email(), student.id());</span>
-<span class="fc" id="L45">        repository.save(student);</span>
-<span class="fc" id="L46">        return student;</span>
+<span class="fc" id="L60">        Student student = new Student(nextId(), name, email);</span>
+<span class="fc" id="L61">        ensureEmailUnused(student.email(), student.id());</span>
+<span class="fc" id="L62">        history.run(SaveRecordCommand.create(&quot;Add student &quot; + student.id() + &quot; &quot; + student.name(),</span>
+<span class="fc" id="L63">                student, repository::save, s -&gt; repository.delete(s.id())));</span>
+<span class="fc" id="L64">        return student;</span>
     }
 
     /**
@@ -57,11 +75,14 @@ public class StudentService {
      *                             or the email belongs to another student
      */
     public Student edit(String id, String name, String email) {
-<span class="fc" id="L60">        Student existing = get(id);</span>
-<span class="fc" id="L61">        Student updated = new Student(existing.id(), name, email);</span>
-<span class="fc" id="L62">        ensureEmailUnused(updated.email(), updated.id());</span>
-<span class="fc" id="L63">        repository.save(updated);</span>
-<span class="fc" id="L64">        return updated;</span>
+<span class="fc" id="L78">        Student existing = get(id);</span>
+<span class="fc" id="L79">        Student updated = new Student(existing.id(), name, email);</span>
+<span class="fc" id="L80">        ensureEmailUnused(updated.email(), updated.id());</span>
+<span class="fc bfc" id="L81" title="All 2 branches covered.">        if (!updated.equals(existing)) {</span>
+<span class="fc" id="L82">            history.run(SaveRecordCommand.replace(&quot;Edit student &quot; + updated.id() + &quot; &quot; + updated.name(),</span>
+<span class="fc" id="L83">                    existing, updated, repository::save));</span>
+        }
+<span class="fc" id="L85">        return updated;</span>
     }
 
     /**
@@ -72,9 +93,9 @@ public class StudentService {
      * @throws ValidationException if no student has the ID
      */
     public Student get(String id) {
-<span class="pc bpc" id="L75" title="1 of 2 branches missed.">        String trimmed = id == null ? &quot;&quot; : id.trim();</span>
-<span class="fc" id="L76">        return repository.findById(trimmed)</span>
-<span class="fc" id="L77">                .orElseThrow(() -&gt; new ValidationException(&quot;No student with ID &quot; + trimmed + &quot;.&quot;));</span>
+<span class="pc bpc" id="L96" title="1 of 2 branches missed.">        String trimmed = id == null ? &quot;&quot; : id.trim();</span>
+<span class="fc" id="L97">        return repository.findById(trimmed)</span>
+<span class="fc" id="L98">                .orElseThrow(() -&gt; new ValidationException(&quot;No student with ID &quot; + trimmed + &quot;.&quot;));</span>
     }
 
     /**
@@ -84,12 +105,12 @@ public class StudentService {
      * @return matching students, in storage order
      */
     public List&lt;Student&gt; search(String query) {
-<span class="pc bpc" id="L87" title="1 of 2 branches missed.">        String needle = query == null ? &quot;&quot; : query.trim().toLowerCase(Locale.ROOT);</span>
+<span class="pc bpc" id="L108" title="1 of 2 branches missed.">        String needle = query == null ? &quot;&quot; : query.trim().toLowerCase(Locale.ROOT);</span>
         // Stored emails are already lowercase, so only the name needs lowercasing.
-<span class="fc" id="L89">        return repository.findAll().stream()</span>
-<span class="fc bfc" id="L90" title="All 2 branches covered.">                .filter(s -&gt; s.name().toLowerCase(Locale.ROOT).contains(needle)</span>
-<span class="fc bfc" id="L91" title="All 2 branches covered.">                        || s.email().contains(needle))</span>
-<span class="fc" id="L92">                .toList();</span>
+<span class="fc" id="L110">        return repository.findAll().stream()</span>
+<span class="fc bfc" id="L111" title="All 2 branches covered.">                .filter(s -&gt; s.name().toLowerCase(Locale.ROOT).contains(needle)</span>
+<span class="fc bfc" id="L112" title="All 2 branches covered.">                        || s.email().contains(needle))</span>
+<span class="fc" id="L113">                .toList();</span>
     }
 
     /**
@@ -100,12 +121,12 @@ public class StudentService {
      * @throws ValidationException if a different student has the email
      */
     private void ensureEmailUnused(String email, String ownId) {
-<span class="fc" id="L103">        boolean taken = repository.findAll().stream()</span>
-<span class="fc bfc" id="L104" title="All 4 branches covered.">                .anyMatch(s -&gt; s.email().equals(email) &amp;&amp; !s.id().equals(ownId));</span>
-<span class="fc bfc" id="L105" title="All 2 branches covered.">        if (taken) {</span>
-<span class="fc" id="L106">            throw new ValidationException(&quot;Email &quot; + email + &quot; is already used by another student.&quot;);</span>
+<span class="fc" id="L124">        boolean taken = repository.findAll().stream()</span>
+<span class="fc bfc" id="L125" title="All 4 branches covered.">                .anyMatch(s -&gt; s.email().equals(email) &amp;&amp; !s.id().equals(ownId));</span>
+<span class="fc bfc" id="L126" title="All 2 branches covered.">        if (taken) {</span>
+<span class="fc" id="L127">            throw new ValidationException(&quot;Email &quot; + email + &quot; is already used by another student.&quot;);</span>
         }
-<span class="fc" id="L108">    }</span>
+<span class="fc" id="L129">    }</span>
 
     /**
      * IDs are S001, S002, ...; the next one follows the highest existing number.
@@ -113,13 +134,13 @@ public class StudentService {
      * @return the next unused student ID
      */
     private String nextId() {
-<span class="fc" id="L116">        int max = repository.findAll().stream()</span>
-<span class="fc" id="L117">                .map(Student::id)</span>
-<span class="fc" id="L118">                .filter(id -&gt; id.matches(&quot;S\\d+&quot;))</span>
-<span class="fc" id="L119">                .mapToInt(id -&gt; Integer.parseInt(id.substring(1)))</span>
-<span class="fc" id="L120">                .max()</span>
-<span class="fc" id="L121">                .orElse(0);</span>
-<span class="fc" id="L122">        return String.format(&quot;S%03d&quot;, max + 1);</span>
+<span class="fc" id="L137">        int max = repository.findAll().stream()</span>
+<span class="fc" id="L138">                .map(Student::id)</span>
+<span class="fc" id="L139">                .filter(id -&gt; id.matches(&quot;S\\d+&quot;))</span>
+<span class="fc" id="L140">                .mapToInt(id -&gt; Integer.parseInt(id.substring(1)))</span>
+<span class="fc" id="L141">                .max()</span>
+<span class="fc" id="L142">                .orElse(0);</span>
+<span class="fc" id="L143">        return String.format(&quot;S%03d&quot;, max + 1);</span>
     }
 }
 </pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.12.202403310830</span></div></body></html>

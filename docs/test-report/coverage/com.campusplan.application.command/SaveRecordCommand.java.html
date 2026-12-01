@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>SaveRecordCommand.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">CampusPlan</a> &gt; <a href="index.source.html" class="el_package">com.campusplan.application.command</a> &gt; <span class="el_source">SaveRecordCommand.java</span></div><h1>SaveRecordCommand.java</h1><pre class="source lang-java linenums">/*
+ * SaveRecordCommand.java
+ *
+ * Application-layer concrete command: stores one record and, on undo, puts back
+ * the record it replaced or removes it if it was new (FR-08).
+ */
+package com.campusplan.application.command;
+
+import java.util.Objects;
+import java.util.function.Consumer;
+
+/**
+ * Creates or replaces one record. Records are immutable, so the command simply keeps the
+ * record from before the change and the one after it.
+ *
+ * &lt;p&gt;A scheduled event's room reservation is part of the event record, so scheduling or
+ * cancelling an event and its reservation are undone together by a single command.
+ *
+ * @param &lt;T&gt; the record type, such as {@link com.campusplan.domain.Student}
+ */
+public final class SaveRecordCommand&lt;T&gt; implements Command {
+
+    /** Shown to the organizer when the change is undone or redone. */
+    private final String description;
+
+    /** The stored record before the change, or null if the change creates it. */
+    private final T before;
+
+    /** The record the change stores. */
+    private final T after;
+
+    /** Stores a record, replacing the one with the same ID. */
+    private final Consumer&lt;T&gt; save;
+
+    /** Removes a record; only used to undo a creation. */
+    private final Consumer&lt;T&gt; delete;
+
+    /**
+     * Creates a command.
+     *
+     * @param description what the change does
+     * @param before      the stored record, or null if there is none
+     * @param after       the record to store
+     * @param save        stores a record
+     * @param delete      removes a record
+     */
+<span class="fc" id="L47">    private SaveRecordCommand(String description, T before, T after, Consumer&lt;T&gt; save, Consumer&lt;T&gt; delete) {</span>
+<span class="fc" id="L48">        this.description = Objects.requireNonNull(description, &quot;description&quot;);</span>
+<span class="fc" id="L49">        this.before = before;</span>
+<span class="fc" id="L50">        this.after = Objects.requireNonNull(after, &quot;after&quot;);</span>
+<span class="fc" id="L51">        this.save = Objects.requireNonNull(save, &quot;save&quot;);</span>
+<span class="fc" id="L52">        this.delete = delete;</span>
+<span class="fc" id="L53">    }</span>
+
+    /**
+     * A command that adds a new record; undoing it removes the record again.
+     *
+     * @param description what the change does, such as {@code &quot;Add student S013 Farah Haddad&quot;}
+     * @param created     the new record
+     * @param save        stores a record
+     * @param delete      removes a record
+     * @param &lt;T&gt;         the record type
+     * @return the command, not yet run
+     */
+    public static &lt;T&gt; SaveRecordCommand&lt;T&gt; create(String description, T created, Consumer&lt;T&gt; save, Consumer&lt;T&gt; delete) {
+<span class="fc" id="L66">        return new SaveRecordCommand&lt;&gt;(description, null, created, save, Objects.requireNonNull(delete, &quot;delete&quot;));</span>
+    }
+
+    /**
+     * A command that replaces a stored record; undoing it stores the old record again.
+     *
+     * @param description what the change does, such as {@code &quot;Edit student S013&quot;}
+     * @param before      the record currently stored
+     * @param after       the record to store in its place, with the same ID
+     * @param save        stores a record
+     * @param &lt;T&gt;         the record type
+     * @return the command, not yet run
+     */
+    public static &lt;T&gt; SaveRecordCommand&lt;T&gt; replace(String description, T before, T after, Consumer&lt;T&gt; save) {
+<span class="fc" id="L80">        return new SaveRecordCommand&lt;&gt;(description, Objects.requireNonNull(before, &quot;before&quot;), after, save, null);</span>
+    }
+
+    /** Stores the new record. */
+    @Override
+    public void execute() {
+<span class="fc" id="L86">        save.accept(after);</span>
+<span class="fc" id="L87">    }</span>
+
+    /** Stores the previous record again, or removes the new one if there was none. */
+    @Override
+    public void undo() {
+<span class="fc bfc" id="L92" title="All 2 branches covered.">        if (before == null) {</span>
+<span class="fc" id="L93">            delete.accept(after);</span>
+        } else {
+<span class="fc" id="L95">            save.accept(before);</span>
+        }
+<span class="fc" id="L97">    }</span>
+
+    /** {@inheritDoc} */
+    @Override
+    public String describe() {
+<span class="fc" id="L102">        return description;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.12.202403310830</span></div></body></html>

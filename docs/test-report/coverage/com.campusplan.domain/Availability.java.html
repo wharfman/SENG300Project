@@ -78,7 +78,7 @@ public record Availability(String studentId, List&lt;AvailabilityInterval&gt; in
 <span class="fc bfc" id="L78" title="All 2 branches covered.">            if (interval.start().isBefore(removed.start())) {</span>
 <span class="fc" id="L79">                remaining.add(new AvailabilityInterval(interval.date(), interval.start(), removed.start()));</span>
             }
-<span class="pc bpc" id="L81" title="1 of 2 branches missed.">            if (removed.end().isBefore(interval.end())) {</span>
+<span class="fc bfc" id="L81" title="All 2 branches covered.">            if (removed.end().isBefore(interval.end())) {</span>
 <span class="fc" id="L82">                remaining.add(new AvailabilityInterval(interval.date(), removed.end(), interval.end()));</span>
             }
 <span class="fc" id="L84">        }</span>

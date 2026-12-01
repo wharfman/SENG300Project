@@ -36,5 +36,11 @@ import java.util.Optional;
     public void save(Event event) {
 <span class="fc" id="L37">        events.put(event.id(), event);</span>
 <span class="fc" id="L38">    }</span>
+
+    /** {@inheritDoc} */
+    @Override
+    public void delete(String id) {
+<span class="nc" id="L43">        events.remove(id);</span>
+<span class="nc" id="L44">    }</span>
 }
 </pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.12.202403310830</span></div></body></html>

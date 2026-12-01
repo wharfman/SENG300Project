@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>NoConflictRule.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">CampusPlan</a> &gt; <a href="index.source.html" class="el_package">com.campusplan.application.scheduling</a> &gt; <span class="el_source">NoConflictRule.java</span></div><h1>NoConflictRule.java</h1><pre class="source lang-java linenums">/*
+ * NoConflictRule.java
+ *
+ * Application-layer invitee rule: the invitee must not have ACCEPTED another
+ * SCHEDULED event that overlaps the candidate time.
+ */
+package com.campusplan.application.scheduling;
+
+import com.campusplan.domain.AttendanceResponse;
+import com.campusplan.domain.AvailabilityInterval;
+import com.campusplan.domain.Event;
+
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * Makes an invitee ineligible when they have accepted an overlapping scheduled event,
+ * naming every such event. PENDING and DECLINED responses reserve no time.
+ */
+<span class="fc" id="L20">public class NoConflictRule implements InviteeRule {</span>
+
+    /** {@inheritDoc} */
+    @Override
+    public Optional&lt;String&gt; check(String studentId, AvailabilityInterval slot, Schedule schedule) {
+<span class="fc" id="L25">        List&lt;String&gt; accepted = schedule.scheduledOverlapping(slot).stream()</span>
+<span class="fc bfc" id="L26" title="All 2 branches covered.">                .filter(e -&gt; e.responses().get(studentId) == AttendanceResponse.ACCEPTED)</span>
+<span class="fc" id="L27">                .map(Event::id)</span>
+<span class="fc" id="L28">                .toList();</span>
+<span class="fc bfc" id="L29" title="All 2 branches covered.">        if (accepted.isEmpty()) {</span>
+<span class="fc" id="L30">            return Optional.empty();</span>
+        }
+<span class="fc" id="L32">        return Optional.of(&quot;already accepted &quot; + String.join(&quot;, &quot;, accepted));</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.12.202403310830</span></div></body></html>

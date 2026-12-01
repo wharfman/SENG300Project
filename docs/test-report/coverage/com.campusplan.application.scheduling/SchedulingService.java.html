@@ -1,0 +1,374 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>SchedulingService.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">CampusPlan</a> &gt; <a href="index.source.html" class="el_package">com.campusplan.application.scheduling</a> &gt; <span class="el_source">SchedulingService.java</span></div><h1>SchedulingService.java</h1><pre class="source lang-java linenums">/*
+ * SchedulingService.java
+ *
+ * Application-layer service that generates and ranks scheduling suggestions for a
+ * draft event, applying the room and invitee rules to every candidate, confirms a
+ * chosen suggestion after checking it again, and cancels scheduled events.
+ */
+package com.campusplan.application.scheduling;
+
+import com.campusplan.application.command.CommandHistory;
+import com.campusplan.application.command.SaveRecordCommand;
+import com.campusplan.domain.AttendanceResponse;
+import com.campusplan.domain.Availability;
+import com.campusplan.domain.AvailabilityInterval;
+import com.campusplan.domain.Event;
+import com.campusplan.domain.EventDetails;
+import com.campusplan.domain.EventStatus;
+import com.campusplan.domain.Room;
+import com.campusplan.domain.ValidationException;
+import com.campusplan.persistence.AvailabilityRepository;
+import com.campusplan.persistence.EventRepository;
+import com.campusplan.persistence.RoomRepository;
+
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+/**
+ * Finds the best rooms and times for a draft event (FR-04), schedules the one the organizer
+ * picks, and cancels scheduled events (FR-05). The search only reads storage and reserves
+ * nothing; confirming checks the choice against the same rules and the current data before saving it.
+ *
+ * &lt;p&gt;A candidate is one room and one start on a 30-minute boundary, within the date window
+ * and opening hours. Room rules are applied in order and the first failure rejects the
+ * candidate for its room. Otherwise each invitee is checked against every invitee rule, and
+ * the candidate is rejected for attendance if fewer than the minimum are eligible.
+ *
+ * &lt;p&gt;Scheduling and cancelling go through a {@link CommandHistory}, so they can be undone and
+ * redone (FR-08). The room reservation is part of the event record, so it is restored with it.
+ */
+public class SchedulingService {
+
+    /** Most suggestions returned. */
+    public static final int MAX_SUGGESTIONS = 5;
+
+    /** Room rules, applied in order; the first failure is the candidate's rejection. */
+<span class="fc" id="L54">    private static final List&lt;RoomRule&gt; ROOM_RULES =</span>
+<span class="fc" id="L55">            List.of(new CapacityRule(), new FeatureRule(), new RoomFreeRule());</span>
+
+    /** Invitee rules; an invitee is eligible only if every rule passes. */
+<span class="fc" id="L58">    private static final List&lt;InviteeRule&gt; INVITEE_RULES =</span>
+<span class="fc" id="L59">            List.of(new AvailabilityRule(), new NoConflictRule());</span>
+
+    /** Where events are stored. */
+    private final EventRepository events;
+
+    /** The room catalogue. */
+    private final RoomRepository rooms;
+
+    /** Where availability is stored. */
+    private final AvailabilityRepository availability;
+
+    /** Runs every change so it can be undone and redone. */
+    private final CommandHistory history;
+
+    /**
+     * Creates a service over the given storage.
+     *
+     * @param events       event storage
+     * @param rooms        the room catalogue
+     * @param availability availability storage
+     */
+    public SchedulingService(EventRepository events, RoomRepository rooms, AvailabilityRepository availability) {
+<span class="fc" id="L81">        this(events, rooms, availability, new CommandHistory());</span>
+<span class="fc" id="L82">    }</span>
+
+    /**
+     * Creates a service over the given storage that records its changes in a shared history.
+     *
+     * @param events       event storage
+     * @param rooms        the room catalogue
+     * @param availability availability storage
+     * @param history      undo and redo history shared by every service in the session
+     */
+    public SchedulingService(EventRepository events, RoomRepository rooms, AvailabilityRepository availability,
+<span class="fc" id="L93">                             CommandHistory history) {</span>
+<span class="fc" id="L94">        this.events = events;</span>
+<span class="fc" id="L95">        this.rooms = rooms;</span>
+<span class="fc" id="L96">        this.availability = availability;</span>
+<span class="fc" id="L97">        this.history = history;</span>
+<span class="fc" id="L98">    }</span>
+
+    /**
+     * Generates the top suggestions for a draft event, ranked by eligible count (highest
+     * first), then date and time, then unused seats (fewest first), then room ID.
+     *
+     * @param eventId ID of the event, ignoring surrounding whitespace
+     * @return up to {@link #MAX_SUGGESTIONS} suggestions and the rejection counts
+     * @throws ValidationException if no event has the ID or the event is not a draft
+     */
+    public SuggestionResult suggest(String eventId) {
+<span class="fc" id="L109">        Event event = find(eventId);</span>
+<span class="fc bfc" id="L110" title="All 2 branches covered.">        if (event.status() != EventStatus.DRAFT) {</span>
+<span class="fc" id="L111">            throw new ValidationException(&quot;Only DRAFT events can get suggestions; event &quot;</span>
+<span class="fc" id="L112">                    + event.id() + &quot; is &quot; + event.status() + &quot;.&quot;);</span>
+        }
+
+<span class="fc" id="L115">        Schedule schedule = snapshot();</span>
+<span class="fc" id="L116">        Map&lt;String, Room&gt; roomsById = new LinkedHashMap&lt;&gt;();</span>
+<span class="fc" id="L117">        rooms.findAll().forEach(room -&gt; roomsById.put(room.id(), room));</span>
+<span class="fc" id="L118">        int invitees = event.details().inviteeIds().size();</span>
+
+<span class="fc" id="L120">        List&lt;Suggestion&gt; valid = new ArrayList&lt;&gt;();</span>
+<span class="fc" id="L121">        int rejectedForRoom = 0;</span>
+<span class="fc" id="L122">        int rejectedForAttendance = 0;</span>
+<span class="fc bfc" id="L123" title="All 2 branches covered.">        for (AvailabilityInterval slot : slots(event.details())) {</span>
+<span class="fc bfc" id="L124" title="All 2 branches covered.">            for (Room room : roomsById.values()) {</span>
+<span class="fc bfc" id="L125" title="All 2 branches covered.">                if (roomFailure(event, room, slot, schedule).isPresent()) {</span>
+<span class="fc" id="L126">                    rejectedForRoom++;</span>
+<span class="fc" id="L127">                    continue;</span>
+                }
+<span class="fc" id="L129">                Suggestion candidate = explain(event, room, slot, schedule);</span>
+<span class="fc bfc" id="L130" title="All 2 branches covered.">                if (candidate.eligibleCount() &lt; event.details().minimumAttendance()) {</span>
+<span class="fc" id="L131">                    rejectedForAttendance++;</span>
+                } else {
+<span class="fc" id="L133">                    valid.add(candidate);</span>
+                }
+<span class="fc" id="L135">            }</span>
+<span class="fc" id="L136">        }</span>
+
+<span class="fc" id="L138">        Comparator&lt;Suggestion&gt; ranking = Comparator.comparingInt(Suggestion::eligibleCount).reversed()</span>
+<span class="fc" id="L139">                .thenComparing(Suggestion::slot)</span>
+<span class="fc" id="L140">                .thenComparingInt(s -&gt; roomsById.get(s.roomId()).capacity() - invitees)</span>
+<span class="fc" id="L141">                .thenComparing(Suggestion::roomId);</span>
+<span class="fc" id="L142">        List&lt;Suggestion&gt; top = valid.stream().sorted(ranking).limit(MAX_SUGGESTIONS).toList();</span>
+<span class="fc" id="L143">        return new SuggestionResult(top, rejectedForRoom, rejectedForAttendance);</span>
+    }
+
+    /**
+     * Schedules a draft event in a suggested room and time, reserving the room. Showing a
+     * suggestion reserved nothing, so every rule is checked again against the current data
+     * first. Responses are not changed; eligible invitees are not accepted automatically.
+     *
+     * @param eventId ID of the event, ignoring surrounding whitespace
+     * @param chosen  a suggestion previously returned by {@link #suggest}; only its room and time are used
+     * @return the stored, scheduled event
+     * @throws ValidationException if the event is unknown or not a draft, the room is unknown, the time
+     *                             does not fit the event, or the suggestion is no longer valid; nothing is changed
+     */
+    public Event confirm(String eventId, Suggestion chosen) {
+<span class="fc" id="L158">        Event event = find(eventId);</span>
+<span class="fc" id="L159">        AvailabilityInterval slot = chosen.slot();</span>
+        // Checks the status first, so a cancelled event is reported as such rather than as a bad room.
+<span class="fc" id="L161">        Event scheduled = event.schedule(chosen.roomId(), slot);</span>
+<span class="fc" id="L162">        Room room = rooms.findAll().stream()</span>
+<span class="fc" id="L163">                .filter(r -&gt; r.id().equals(chosen.roomId()))</span>
+<span class="fc" id="L164">                .findFirst()</span>
+<span class="fc" id="L165">                .orElseThrow(() -&gt; new ValidationException(&quot;No room with ID &quot; + chosen.roomId() + &quot;.&quot;));</span>
+<span class="fc bfc" id="L166" title="All 2 branches covered.">        if (!slots(event.details()).contains(slot)) {</span>
+<span class="fc" id="L167">            throw new ValidationException(slot.date() + &quot; &quot; + slot.start() + &quot;-&quot; + slot.end()</span>
+<span class="fc" id="L168">                    + &quot; is not a possible time for event &quot; + event.id() + &quot;.&quot;);</span>
+        }
+
+<span class="fc" id="L171">        Schedule schedule = snapshot();</span>
+<span class="fc" id="L172">        Optional&lt;String&gt; roomProblem = roomFailure(event, room, slot, schedule);</span>
+<span class="fc bfc" id="L173" title="All 2 branches covered.">        if (roomProblem.isPresent()) {</span>
+<span class="fc" id="L174">            throw new ValidationException(&quot;That suggestion is no longer valid: &quot; + roomProblem.get() + &quot;.&quot;);</span>
+        }
+<span class="fc" id="L176">        int eligible = explain(event, room, slot, schedule).eligibleCount();</span>
+<span class="fc" id="L177">        int minimum = event.details().minimumAttendance();</span>
+<span class="fc bfc" id="L178" title="All 2 branches covered.">        if (eligible &lt; minimum) {</span>
+<span class="fc" id="L179">            throw new ValidationException(&quot;That suggestion is no longer valid: only &quot; + eligible + &quot; of &quot;</span>
+<span class="fc" id="L180">                    + event.details().inviteeIds().size() + &quot; invitees can attend, fewer than the minimum of &quot;</span>
+                    + minimum + &quot;.&quot;);
+        }
+<span class="fc" id="L183">        history.run(SaveRecordCommand.replace(&quot;Schedule event &quot; + event.id() + &quot; &quot; + event.details().title()</span>
+<span class="fc" id="L184">                + &quot; in &quot; + room.id() + &quot; on &quot; + slot.date() + &quot; &quot; + slot.start() + &quot;-&quot; + slot.end(),</span>
+<span class="fc" id="L185">                event, scheduled, events::save));</span>
+<span class="fc" id="L186">        return scheduled;</span>
+    }
+
+    /**
+     * Cancels a scheduled event, releasing its room and time. The record and every response
+     * are kept, and a cancelled event can never be scheduled again. The caller is responsible
+     * for asking the organizer to confirm first.
+     *
+     * @param eventId ID of the event, ignoring surrounding whitespace
+     * @return the stored, cancelled event
+     * @throws ValidationException if the event is unknown or not SCHEDULED; nothing is changed
+     */
+    public Event cancel(String eventId) {
+<span class="fc" id="L199">        Event event = find(eventId);</span>
+<span class="fc" id="L200">        Event cancelled = event.cancel();</span>
+<span class="fc" id="L201">        history.run(SaveRecordCommand.replace(&quot;Cancel event &quot; + event.id() + &quot; &quot; + event.details().title(),</span>
+<span class="fc" id="L202">                event, cancelled, events::save));</span>
+<span class="fc" id="L203">        return cancelled;</span>
+    }
+
+    /**
+     * Records an invitee's attendance response for a scheduled event.
+     * Acceptance requires full availability and no overlapping accepted events.
+     * The change goes through the history, so it can be undone; recording the response the
+     * invitee already has changes nothing and is not recorded.
+     *
+     * @param eventId   ID of the event
+     * @param studentId ID of the responding invitee
+     * @param response  the new attendance response
+     * @return the stored, updated event
+     * @throws ValidationException if the response is invalid
+     */
+    public Event recordResponse(String eventId, String studentId,
+                                AttendanceResponse response) {
+<span class="fc" id="L220">        Event event = find(eventId);</span>
+<span class="fc bfc" id="L221" title="All 2 branches covered.">        String trimmed = studentId == null ? &quot;&quot; : studentId.trim();</span>
+
+<span class="fc" id="L223">        Event updated = event.withResponse(trimmed, response);</span>
+
+<span class="fc bfc" id="L225" title="All 2 branches covered.">        if (response == AttendanceResponse.ACCEPTED) {</span>
+<span class="fc" id="L226">            Schedule schedule = snapshotExcluding(event.id());</span>
+
+<span class="fc bfc" id="L228" title="All 2 branches covered.">            for (InviteeRule rule : INVITEE_RULES) {</span>
+<span class="fc" id="L229">                Optional&lt;String&gt; problem = rule.check(</span>
+<span class="fc" id="L230">                        trimmed, event.slot(), schedule);</span>
+
+<span class="fc bfc" id="L232" title="All 2 branches covered.">                if (problem.isPresent()) {</span>
+<span class="fc" id="L233">                    throw new ValidationException(</span>
+<span class="fc" id="L234">                            &quot;Cannot accept event &quot; + event.id() + &quot;: &quot;</span>
+<span class="fc" id="L235">                                    + problem.get() + &quot;.&quot;);</span>
+                }
+<span class="fc" id="L237">            }</span>
+        }
+
+<span class="fc bfc" id="L240" title="All 2 branches covered.">        if (!updated.equals(event)) {</span>
+<span class="fc" id="L241">            history.run(SaveRecordCommand.replace(&quot;Record &quot; + response + &quot; for student &quot; + trimmed</span>
+<span class="fc" id="L242">                    + &quot; on event &quot; + event.id() + &quot; &quot; + event.details().title(), event, updated, events::save));</span>
+        }
+<span class="fc" id="L244">        return updated;</span>
+    }
+
+    /**
+     * Counts the invitees currently eligible to attend a scheduled event.
+     * Eligibility is independent of their attendance responses.
+     *
+     * @param eventId ID of the scheduled event
+     * @return the number of eligible invitees
+     * @throws ValidationException if the event is unknown or not scheduled
+     */
+    public int eligibleCount(String eventId) {
+<span class="fc" id="L256">        Event event = find(eventId);</span>
+
+<span class="fc bfc" id="L258" title="All 2 branches covered.">        if (event.status() != EventStatus.SCHEDULED) {</span>
+<span class="fc" id="L259">            throw new ValidationException(</span>
+                    &quot;Only SCHEDULED events have an eligible count; event &quot;
+<span class="fc" id="L261">                            + event.id() + &quot; is &quot; + event.status() + &quot;.&quot;);</span>
+        }
+
+<span class="fc" id="L264">        Schedule schedule = snapshotExcluding(event.id());</span>
+
+<span class="fc" id="L266">        return (int) event.details().inviteeIds().stream()</span>
+<span class="fc" id="L267">                .filter(studentId -&gt; INVITEE_RULES.stream()</span>
+<span class="fc" id="L268">                        .allMatch(rule -&gt; rule.check(</span>
+<span class="fc" id="L269">                                studentId, event.slot(), schedule).isEmpty()))</span>
+<span class="fc" id="L270">                .count();</span>
+    }
+
+    /**
+     * Looks up an event, ignoring surrounding whitespace in the ID.
+     *
+     * @param eventId the event ID as entered
+     * @return the event
+     * @throws ValidationException if no event has the ID
+     */
+    private Event find(String eventId) {
+<span class="pc bpc" id="L281" title="1 of 2 branches missed.">        String trimmed = eventId == null ? &quot;&quot; : eventId.trim();</span>
+<span class="fc" id="L282">        return events.findById(trimmed)</span>
+<span class="fc" id="L283">                .orElseThrow(() -&gt; new ValidationException(&quot;No event with ID &quot; + trimmed + &quot;.&quot;));</span>
+    }
+
+    /**
+     * Takes a read-only snapshot of the current events and availability for the rules to check.
+     *
+     * @return the snapshot
+     */
+    private Schedule snapshot() {
+<span class="fc" id="L292">        return new Schedule(events.findAll(), availability.findAll().stream()</span>
+<span class="fc" id="L293">                .collect(Collectors.toMap(Availability::studentId, Function.identity())));</span>
+    }
+
+    /**
+     * Takes a scheduling snapshot excluding the specified event,
+     * so an event cannot conflict with itself.
+     *
+     * @param eventId the event to exclude
+     * @return the scheduling snapshot
+     */
+    private Schedule snapshotExcluding(String eventId) {
+<span class="fc" id="L304">        Schedule current = snapshot();</span>
+
+<span class="fc" id="L306">        return new Schedule(</span>
+<span class="fc" id="L307">                current.events().stream()</span>
+<span class="fc bfc" id="L308" title="All 2 branches covered.">                        .filter(event -&gt; !event.id().equals(eventId))</span>
+<span class="fc" id="L309">                        .toList(),</span>
+<span class="fc" id="L310">                current.availability());</span>
+    }
+
+    /**
+     * Every candidate time: each 30-minute start in the date window whose end is within opening hours.
+     *
+     * @param details the event's planning fields
+     * @return the slots, in date and time order
+     */
+    private static List&lt;AvailabilityInterval&gt; slots(EventDetails details) {
+<span class="fc" id="L320">        List&lt;AvailabilityInterval&gt; slots = new ArrayList&lt;&gt;();</span>
+<span class="fc" id="L321">        LocalTime lastStart = AvailabilityInterval.CLOSES.minusMinutes(details.durationMinutes());</span>
+<span class="fc bfc" id="L322" title="All 2 branches covered.">        for (LocalDate day = details.firstDay(); !day.isAfter(details.lastDay()); day = day.plusDays(1)) {</span>
+<span class="fc bfc" id="L323" title="All 2 branches covered.">            for (LocalTime start = AvailabilityInterval.OPENS; !start.isAfter(lastStart);</span>
+<span class="fc" id="L324">                    start = start.plusMinutes(AvailabilityInterval.SLOT_MINUTES)) {</span>
+<span class="fc" id="L325">                slots.add(new AvailabilityInterval(day, start, start.plusMinutes(details.durationMinutes())));</span>
+            }
+        }
+<span class="fc" id="L328">        return slots;</span>
+    }
+
+    /**
+     * The first room rule that rejects the room at this time, in rule order.
+     *
+     * @param event    the event being planned
+     * @param room     the candidate room
+     * @param slot     the candidate time
+     * @param schedule what is already planned
+     * @return that rule's reason, or empty if every room rule passes
+     */
+    private static Optional&lt;String&gt; roomFailure(Event event, Room room, AvailabilityInterval slot, Schedule schedule) {
+<span class="fc" id="L341">        return ROOM_RULES.stream()</span>
+<span class="fc" id="L342">                .map(rule -&gt; rule.check(event, room, slot, schedule))</span>
+<span class="fc" id="L343">                .flatMap(Optional::stream)</span>
+<span class="fc" id="L344">                .findFirst();</span>
+    }
+
+    /**
+     * Sorts the invitees into eligible and ineligible for a candidate. An ineligible invitee's
+     * reason lists every rule they fail, separated by semicolons.
+     *
+     * @param event    the event being planned
+     * @param room     the candidate room, which passed every room rule
+     * @param slot     the candidate time
+     * @param schedule what is already planned
+     * @return the candidate with its eligible invitees and reasons
+     */
+    private static Suggestion explain(Event event, Room room, AvailabilityInterval slot, Schedule schedule) {
+<span class="fc" id="L358">        List&lt;String&gt; eligible = new ArrayList&lt;&gt;();</span>
+<span class="fc" id="L359">        Map&lt;String, String&gt; reasons = new LinkedHashMap&lt;&gt;();</span>
+<span class="fc bfc" id="L360" title="All 2 branches covered.">        for (String invitee : event.details().inviteeIds()) {</span>
+<span class="fc" id="L361">            List&lt;String&gt; failures = INVITEE_RULES.stream()</span>
+<span class="fc" id="L362">                    .map(rule -&gt; rule.check(invitee, slot, schedule))</span>
+<span class="fc" id="L363">                    .flatMap(Optional::stream)</span>
+<span class="fc" id="L364">                    .toList();</span>
+<span class="fc bfc" id="L365" title="All 2 branches covered.">            if (failures.isEmpty()) {</span>
+<span class="fc" id="L366">                eligible.add(invitee);</span>
+            } else {
+<span class="fc" id="L368">                reasons.put(invitee, String.join(&quot;; &quot;, failures));</span>
+            }
+<span class="fc" id="L370">        }</span>
+<span class="fc" id="L371">        return new Suggestion(room.id(), slot, eligible, reasons);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.12.202403310830</span></div></body></html>

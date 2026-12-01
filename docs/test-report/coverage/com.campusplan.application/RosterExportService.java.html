@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>RosterExportService.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">CampusPlan</a> &gt; <a href="index.source.html" class="el_package">com.campusplan.application</a> &gt; <span class="el_source">RosterExportService.java</span></div><h1>RosterExportService.java</h1><pre class="source lang-java linenums">package com.campusplan.application;
+
+import com.campusplan.domain.Event;
+import com.campusplan.domain.Student;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+
+/**
+ * Exports event rosters as UTF-8 CSV files.
+ */
+public class RosterExportService {
+
+    private final EventService events;
+    private final StudentService students;
+
+<span class="fc" id="L20">    public RosterExportService(EventService events, StudentService students) {</span>
+<span class="fc" id="L21">        this.events = events;</span>
+<span class="fc" id="L22">        this.students = students;</span>
+<span class="fc" id="L23">    }</span>
+
+    public void exportRoster(String eventId, Path destination) throws IOException {
+<span class="fc" id="L26">        Event event = events.get(eventId);</span>
+<span class="fc" id="L27">        String csv = buildCsv(event);</span>
+
+<span class="fc" id="L29">        Files.writeString(</span>
+            destination,
+            csv,
+            StandardCharsets.UTF_8,
+            StandardOpenOption.CREATE_NEW,
+            StandardOpenOption.WRITE
+        );
+<span class="fc" id="L36">    }</span>
+
+    private String escapeCsv(String value) {
+<span class="fc bfc" id="L39" title="All 4 branches covered.">        if (value.contains(&quot;,&quot;) || value.contains(&quot;\&quot;&quot;)</span>
+<span class="fc bfc" id="L40" title="All 4 branches covered.">            || value.contains(&quot;\n&quot;) || value.contains(&quot;\r&quot;)) {</span>
+<span class="fc" id="L41">            return &quot;\&quot;&quot; + value.replace(&quot;\&quot;&quot;, &quot;\&quot;\&quot;&quot;) + &quot;\&quot;&quot;;</span>
+        }
+
+<span class="fc" id="L44">        return value;</span>
+    }
+
+    private String buildCsv(Event event) {
+<span class="fc" id="L48">        StringBuilder csv = new StringBuilder();</span>
+
+<span class="fc" id="L50">        csv.append(&quot;student_id,name,email,response\r\n&quot;);</span>
+
+<span class="fc bfc" id="L52" title="All 2 branches covered.">        for (String studentId : event.details().inviteeIds()) {</span>
+<span class="fc" id="L53">            Student student = students.get(studentId);</span>
+
+<span class="fc" id="L55">            csv.append(escapeCsv(student.id())).append(&quot;,&quot;);</span>
+<span class="fc" id="L56">            csv.append(escapeCsv(student.name())).append(&quot;,&quot;);</span>
+<span class="fc" id="L57">            csv.append(escapeCsv(student.email())).append(&quot;,&quot;);</span>
+<span class="fc" id="L58">            csv.append(escapeCsv(event.responses().get(studentId).name()));</span>
+<span class="fc" id="L59">            csv.append(&quot;\r\n&quot;);</span>
+<span class="fc" id="L60">        }</span>
+
+<span class="fc" id="L62">        return csv.toString();</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.12.202403310830</span></div></body></html>

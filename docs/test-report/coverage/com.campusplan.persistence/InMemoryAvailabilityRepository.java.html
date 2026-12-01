@@ -22,7 +22,7 @@ import java.util.Optional;
     /** {@inheritDoc} */
     @Override
     public List&lt;Availability&gt; findAll() {
-<span class="nc" id="L25">        return List.copyOf(availability.values());</span>
+<span class="fc" id="L25">        return List.copyOf(availability.values());</span>
     }
 
     /** {@inheritDoc} */
@@ -36,5 +36,11 @@ import java.util.Optional;
     public void save(Availability entry) {
 <span class="fc" id="L37">        availability.put(entry.studentId(), entry);</span>
 <span class="fc" id="L38">    }</span>
+
+    /** {@inheritDoc} */
+    @Override
+    public void delete(String studentId) {
+<span class="nc" id="L43">        availability.remove(studentId);</span>
+<span class="nc" id="L44">    }</span>
 }
 </pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.12.202403310830</span></div></body></html>

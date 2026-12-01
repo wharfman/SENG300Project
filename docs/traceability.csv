@@ -333,6 +333,6 @@ NFR-08,"Builds and runs offline on Windows, macOS and Linux with Java 21",,,,man
 NFR-09,UTF-8 JSON with a format version; newer versions refused,,,JsonDataStoreTest#savesUtf8; JsonDataStoreTest#rejectsUnknownFormatVersion,integration,P1,Pass
 NFR-10,Same input gives the same output in 10 of 10 runs,,,,planned,P2,Planned
 NFR-11,Layered packages; domain has no I/O; storage only through repository interfaces; Javadoc on public API,,,,review,P1,Pass (code review)
-NFR-12,Every AC has a test; >=80% line coverage on domain and application,,,docs/test-report/coverage/index.html,coverage,P1,"Pass: domain 98.2%, application 96.8% lines"
+NFR-12,Every AC has a test; >=80% line coverage on domain and application,,,docs/test-report/coverage/index.html,coverage,P1,"Pass at P2: domain 98.4%, application 99.2% lines (406 tests)"
 NFR-13,One-command build from a fresh clone with only JDK 21,,,,manual,P1,Planned: fresh-clone check before tagging p1
 NFR-14,No network use; fictional sample data only,,,,review,P1,Pass (no java.net imports; sample data uses .example domains)

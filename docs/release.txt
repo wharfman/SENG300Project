@@ -2,8 +2,8 @@ CampusPlan release P2
 =====================
 
 Tag:          p2
-Commit:       (added when the p2 tag is created)
-Release date: (added when the p2 tag is created)
+Commit:       the commit tagged p2 on main
+Release date: 30 November 2026
 Due:          16 November 2026
 Team:         Ethan Bryant, Gavin Kyle, Matthew Hajas, Omar Almishri
 
@@ -25,7 +25,9 @@ Requires JDK 21 or newer. From the repository root:
   ./mvnw test                     (mvnw.cmd test on Windows)
   ./mvnw -q compile exec:java     run the application
 Result before tagging: 406 tests, 0 failures, 0 errors, 0 skipped.
+Coverage: domain 98.4%, application 99.2% of lines.
 Test and coverage reports for this release: docs/test-report/
+(generated with ./mvnw clean test surefire-report:report-only on JDK 24, Windows 11)
 
 Data
 ----
