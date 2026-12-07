@@ -83,7 +83,7 @@ public final class Main {
                 new RoomService(store.rooms()),
                 new AvailabilityService(store.availability(), students, store.events(), history),
                 new EventService(store.events(), students, history),
-                new SchedulingService(store.events(), store.rooms(), store.availability(), history),
+                new SchedulingService(store.events(), store.rooms(), store.availability(), store.closures(), history),
                 seedLoader(store), history, in, System.out).run();
     }
 

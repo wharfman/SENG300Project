@@ -67,7 +67,7 @@ class CampusPlanCliSchedulingAcceptanceTest {
         new CampusPlanCli(students, new RoomService(store.rooms()),
                 new AvailabilityService(store.availability(), students, store.events(), history),
                 new EventService(store.events(), students, history),
-                new SchedulingService(store.events(), store.rooms(), store.availability(), history),
+                new SchedulingService(store.events(), store.rooms(), store.availability(), store.closures(), history),
                 SeedLoader.NONE, history, in, new PrintStream(bytes, true, StandardCharsets.UTF_8)).run();
         return bytes.toString(StandardCharsets.UTF_8);
     }

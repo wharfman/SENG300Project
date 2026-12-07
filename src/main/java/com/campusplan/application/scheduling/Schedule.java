@@ -1,8 +1,8 @@
 /*
  * Schedule.java
  *
- * Application-layer snapshot of the existing events and availability that the
- * scheduling rules check each candidate against.
+ * Application-layer snapshot of the existing events, availability and room closures
+ * that the scheduling rules check each candidate against.
  */
 package com.campusplan.application.scheduling;
 
@@ -10,6 +10,7 @@ import com.campusplan.domain.Availability;
 import com.campusplan.domain.AvailabilityInterval;
 import com.campusplan.domain.Event;
 import com.campusplan.domain.EventStatus;
+import com.campusplan.domain.RoomClosures;
 
 import java.util.List;
 import java.util.Map;
@@ -20,13 +21,25 @@ import java.util.Map;
  *
  * @param events       every stored event, in any status
  * @param availability each student's free time, keyed by student ID
+ * @param closures     each room's closures, keyed by room ID
  */
-public record Schedule(List<Event> events, Map<String, Availability> availability) {
+public record Schedule(List<Event> events, Map<String, Availability> availability, Map<String, RoomClosures> closures) {
 
-    /** Copies both collections so the snapshot cannot change under the rules. */
+    /** Copies every collection so the snapshot cannot change under the rules. */
     public Schedule {
         events = List.copyOf(events);
         availability = Map.copyOf(availability);
+        closures = Map.copyOf(closures);
+    }
+
+    /**
+     * A snapshot with no room closures.
+     *
+     * @param events       every stored event, in any status
+     * @param availability each student's free time, keyed by student ID
+     */
+    public Schedule(List<Event> events, Map<String, Availability> availability) {
+        this(events, availability, Map.of());
     }
 
     /**
@@ -37,6 +50,18 @@ public record Schedule(List<Event> events, Map<String, Availability> availabilit
      */
     public Availability availabilityOf(String studentId) {
         return availability.getOrDefault(studentId, Availability.empty(studentId));
+    }
+
+    /**
+     * The closures of a room that share at least one minute with the slot. Adjacent closures do not count.
+     *
+     * @param roomId ID of the room
+     * @param slot   the time to check
+     * @return the overlapping closures, sorted; empty if the room is open for the whole slot
+     */
+    public List<AvailabilityInterval> closuresOverlapping(String roomId, AvailabilityInterval slot) {
+        RoomClosures room = closures.get(roomId);
+        return room == null ? List.of() : room.overlapping(slot);
     }
 
     /**
