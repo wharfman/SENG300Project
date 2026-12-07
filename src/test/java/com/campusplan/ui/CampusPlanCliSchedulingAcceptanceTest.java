@@ -11,6 +11,7 @@
 package com.campusplan.ui;
 
 import com.campusplan.application.AvailabilityService;
+import com.campusplan.application.ClosureService;
 import com.campusplan.application.EventService;
 import com.campusplan.application.RoomService;
 import com.campusplan.application.SeedLoader;
@@ -68,6 +69,7 @@ class CampusPlanCliSchedulingAcceptanceTest {
                 new AvailabilityService(store.availability(), students, store.events(), history),
                 new EventService(store.events(), students, history),
                 new SchedulingService(store.events(), store.rooms(), store.availability(), store.closures(), history),
+                new ClosureService(store.closures(), store.rooms(), store.events(), history),
                 SeedLoader.NONE, history, in, new PrintStream(bytes, true, StandardCharsets.UTF_8)).run();
         return bytes.toString(StandardCharsets.UTF_8);
     }
