@@ -2,7 +2,8 @@
  * SchedulingServiceClosureTest.java
  *
  * Unit tests for how SchedulingService applies room closures (CR-01): closures block
- * new suggestions, confirmations and acceptances, but existing bookings and responses stay.
+ * new suggestions, confirmations and acceptances, existing bookings and responses stay,
+ * and affected scheduled events are flagged NEEDS_REPLAN.
  */
 package com.campusplan.application.scheduling;
 
@@ -23,6 +24,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.time.LocalTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -50,10 +52,13 @@ class SchedulingServiceClosureTest {
     /** Closure storage shared by the service and the test. */
     private final InMemoryClosureRepository closures = new InMemoryClosureRepository();
 
+    /** Undo and redo history used by the service. */
+    private final CommandHistory history = new CommandHistory();
+
     /** Service under test, over two rooms that seat six. */
     private final SchedulingService service = new SchedulingService(events,
             () -> List.of(new Room("R01", "Lab", 6, Set.of()), new Room("R02", "Hub", 6, Set.of())),
-            availability, closures, new CommandHistory());
+            availability, closures, history);
 
     /**
      * Stores E001, SCHEDULED in R01 13:00-15:00 with S001 and S002 ACCEPTED and S003 PENDING,
@@ -84,6 +89,117 @@ class SchedulingServiceClosureTest {
     private void close(String roomId, String start, String end) {
         AvailabilityInterval closure = slot(start, end);
         closures.save(closures.findByRoomId(roomId).orElse(RoomClosures.empty(roomId)).with(closure));
+    }
+
+    /**
+     * Removes a closure added by {@link #close}.
+     *
+     * @param roomId the room
+     * @param start  start time
+     * @param end    end time
+     */
+    private void reopen(String roomId, String start, String end) {
+        closures.save(closures.findByRoomId(roomId).orElseThrow().without(slot(start, end)));
+    }
+
+    /** Stores E003, SCHEDULED in R02 13:00-14:00 for S004 and S005. */
+    private void scheduleE003InR02() {
+        events.save(SchedulingFixtures.scheduled("E003", "R02", slot("13:00", "14:00"),
+                Map.of("S004", PENDING, "S005", PENDING)));
+    }
+
+    @Test
+    @DisplayName("Given no closures, when events are checked, then nothing is flagged")
+    void nothingFlaggedWithoutClosures() {
+        assertFalse(service.needsReplan("E001"));
+        assertEquals(List.of(), service.flaggedEvents());
+    }
+
+    @Test
+    @DisplayName("AC-15.1 to AC-15.3: Given R01 closed 14:00-16:00, when events are checked, then E001 is flagged by that closure and stays SCHEDULED with its room, time and responses, and E003 in R02 is not flagged")
+    void closureFlagsOverlappingEvent() {
+        scheduleE003InR02();
+        Event before = events.findById("E001").orElseThrow();
+        close("R01", "14:00", "16:00");
+
+        assertTrue(service.needsReplan(" E001 "));
+        assertEquals(List.of(slot("14:00", "16:00")), service.closuresAffecting("E001"));
+        assertFalse(service.needsReplan("E003"));
+        assertEquals(List.of(before), service.flaggedEvents());
+        assertEquals(before, events.findById("E001").orElseThrow());
+    }
+
+    @Test
+    @DisplayName("AC-15.4, AC-15.5: Given R01 closed 15:00-16:00 (touching E001) and R02 closed 13:00-15:00, when events are checked, then E001 is not flagged")
+    void touchingOrOtherRoomClosuresDoNotFlag() {
+        close("R01", "15:00", "16:00");
+        close("R02", "13:00", "15:00");
+
+        assertFalse(service.needsReplan("E001"));
+        assertEquals(List.of(), service.flaggedEvents());
+    }
+
+    @Test
+    @DisplayName("Given R01 closed on another date at E001's time, when E001 is checked, then it is not flagged")
+    void closureOnAnotherDateDoesNotFlag() {
+        closures.save(RoomClosures.empty("R01")
+                .with(new AvailabilityInterval(DAY.plusDays(1), LocalTime.of(13, 0), LocalTime.of(15, 0))));
+
+        assertFalse(service.needsReplan("E001"));
+    }
+
+    @Test
+    @DisplayName("AC-15.6: Given two closures overlapping E001, when one is removed, then E001 is still flagged; when the other is removed too, then the flag clears")
+    void removingLastClosureClearsFlag() {
+        close("R01", "13:00", "14:00");
+        close("R01", "14:00", "16:00");
+
+        reopen("R01", "13:00", "14:00");
+        assertTrue(service.needsReplan("E001"));
+        assertEquals(List.of(slot("14:00", "16:00")), service.closuresAffecting("E001"));
+
+        reopen("R01", "14:00", "16:00");
+        assertFalse(service.needsReplan("E001"));
+        assertEquals(List.of(), service.flaggedEvents());
+    }
+
+    @Test
+    @DisplayName("AC-15.7: Given E001 flagged, when it is cancelled, then it is no longer flagged")
+    void cancellingClearsFlag() {
+        close("R01", "14:00", "16:00");
+
+        service.cancel("E001");
+
+        assertFalse(service.needsReplan("E001"));
+        assertEquals(List.of(), service.closuresAffecting("E001"));
+        assertEquals(List.of(), service.flaggedEvents());
+    }
+
+    @Test
+    @DisplayName("Given E001 flagged and then cancelled, when the cancel is undone, then E001 is SCHEDULED and flagged again because the closure still exists")
+    void undoingCancelRestoresFlag() {
+        close("R01", "14:00", "16:00");
+        service.cancel("E001");
+
+        history.undo();
+
+        assertEquals(EventStatus.SCHEDULED, events.findById("E001").orElseThrow().status());
+        assertTrue(service.needsReplan("E001"));
+    }
+
+    @Test
+    @DisplayName("Given a draft and R01 closed all day, when the draft is checked, then it is never flagged")
+    void draftsAreNeverFlagged() {
+        close("R01", "08:00", "22:00");
+
+        assertFalse(service.needsReplan("E002"));
+        assertEquals(List.of("E001"), service.flaggedEvents().stream().map(Event::id).toList());
+    }
+
+    @Test
+    @DisplayName("Given an unknown event ID, when it is checked for a replan, then it is rejected")
+    void unknownEventIsRejected() {
+        assertThrows(ValidationException.class, () -> service.needsReplan("E999"));
     }
 
     @Test
