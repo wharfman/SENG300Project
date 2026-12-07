@@ -71,7 +71,7 @@ not modify saved application data. Existing files are not overwritten.
 
 The `data/` folder is in `.gitignore`, so personal data is never committed.
 
-The data file holds a `formatVersion` number (currently `2`) and one list each of rooms, students, availability and events. A scheduled event also has a `roomId` and a `slot` (date, start and end). Version 1 files from P1 still load and are saved as version 2 after the next change. Dates are stored as `YYYY-MM-DD` and times as `HH:MM`, with no time zone. Saving writes a temporary file and then replaces the data file, so the file is never left half-written.
+The data file holds a `formatVersion` number (currently `3`) and one list each of rooms, students, availability, room closures and events. A scheduled event also has a `roomId` and a `slot` (date, start and end), and every event has a rescheduling `history` list. Version 1 and 2 files from P1 and P2 still load without edits, with no closures and empty history. Before the first save over one of them, the original is copied to `campusplan.json.v1-backup` or `campusplan.json.v2-backup` (an existing backup is never replaced), and the file is then saved as version 3. If the backup can't be made, nothing is saved. Dates are stored as `YYYY-MM-DD` and times as `HH:MM`, with no time zone. Saving writes a temporary file and then replaces the data file, so the file is never left half-written.
 
 ## Seed data
 
