@@ -1,6 +1,6 @@
-# CampusPlan Design (P2)
+# CampusPlan Design (P3)
 
-This document describes the delivered code at the P2 release: P1 (FR-01 to FR-03) and P2 (FR-04 suggestions, FR-05 scheduling and cancelling, FR-06 attendance responses, FR-07 event filtering and roster export, and FR-08 undo and redo). Every class in section 1 exists in `src/main/java`. Section 2 marks which release delivered each operation.
+This document describes the delivered code: P1 (FR-01 to FR-03), P2 (FR-04 suggestions, FR-05 scheduling and cancelling, FR-06 attendance responses, FR-07 event filtering and roster export, and FR-08 undo and redo), and P3 CR-01 (FR-09 room closures, the NEEDS_REPLAN flag and data file migration). CR-02 (FR-10) will be added when it is merged. Every class in section 1 exists in `src/main/java`. Section 2 marks which release delivered each operation.
 
 ## 1. Architecture
 
@@ -9,8 +9,8 @@ CampusPlan has four layers, one package each under `com.campusplan`. Dependencie
 | Layer | Package | Responsibility | May depend on |
 |---|---|---|---|
 | Presentation | `ui` | Read operator input, print results and `Error:` lines | `application`, `domain` |
-| Application | `application`, `application.scheduling` | Use-case operations and rules that span several records (unique emails, invitees exist, ID generation, sorting, scheduling suggestions, attendance validation, participant eligibility, availability protection, event filtering and roster export) | `persistence` interfaces, `domain` |
-| Domain | `domain` | Immutable records that validate themselves (field limits, interval and merge rules, draft rules) | nothing |
+| Application | `application`, `application.scheduling` | Use-case operations and rules that span several records (unique emails, invitees exist, ID generation, sorting, scheduling suggestions, attendance validation, participant eligibility, availability protection, event filtering and roster export, room closures and the NEEDS_REPLAN flag) | `persistence` interfaces, `domain` |
+| Domain | `domain` | Immutable records that validate themselves (field limits, interval and merge rules, draft rules, closure duplicate rules) | nothing |
 | Persistence | `persistence` | Repository interfaces, in-memory test implementations, and the JSON file store | `domain` |
 
 ### 1.1 Class diagram
@@ -67,6 +67,16 @@ classDiagram
             +cancel(eventId) Event
             +recordResponse(eventId, studentId, response) Event
             +eligibleCount(eventId) int
+            +closuresAffecting(eventId) List~AvailabilityInterval~
+            +needsReplan(eventId) boolean
+            +flaggedEvents() List~Event~
+        }
+        class ClosureService {
+            +add(roomId, date, start, end) AvailabilityInterval
+            +remove(roomId, date, start, end) AvailabilityInterval
+            +list() List~RoomClosures~
+            +affectedEvents(roomId, closure) List~Event~
+            +room(roomId) Room
         }
         class SuggestionResult {
             <<record>>
@@ -122,6 +132,14 @@ classDiagram
             +without(interval) Availability
             +isAvailable(date, start, end) boolean
         }
+        class RoomClosures {
+            <<record>>
+            roomId
+            intervals
+            +with(closure) RoomClosures
+            +without(closure) RoomClosures
+            +overlapping(slot) List~AvailabilityInterval~
+        }
         class EventDetails {
             <<record>>
             title
@@ -169,6 +187,7 @@ classDiagram
             +findAll() List~Student~
             +findById(id) Optional~Student~
             +save(student)
+            +delete(id)
         }
         class RoomRepository {
             <<interface>>
@@ -179,16 +198,26 @@ classDiagram
             +findAll() List~Availability~
             +findByStudentId(id) Optional~Availability~
             +save(availability)
+            +delete(studentId)
         }
         class EventRepository {
             <<interface>>
             +findAll() List~Event~
             +findById(id) Optional~Event~
             +save(event)
+            +delete(id)
+        }
+        class ClosureRepository {
+            <<interface>>
+            +findAll() List~RoomClosures~
+            +findByRoomId(id) Optional~RoomClosures~
+            +save(closures)
+            +delete(roomId)
         }
         class InMemoryStudentRepository
         class InMemoryAvailabilityRepository
         class InMemoryEventRepository
+        class InMemoryClosureRepository
         class JsonRoomRepository {
             +fromResource(path)$ JsonRoomRepository
         }
@@ -201,6 +230,7 @@ classDiagram
             +rooms() RoomRepository
             +availability() AvailabilityRepository
             +events() EventRepository
+            +closures() ClosureRepository
         }
         class StorageException {
             operator-facing message
@@ -218,6 +248,7 @@ classDiagram
     CampusPlanCli --> RosterExportService
     CampusPlanCli --> SeedLoader
     CampusPlanCli --> SchedulingService
+    CampusPlanCli --> ClosureService
     CampusPlanCli ..> ValidationException : catches
     CampusPlanCli ..> StorageException : catches
 
@@ -233,10 +264,15 @@ classDiagram
     SchedulingService --> EventRepository
     SchedulingService --> RoomRepository
     SchedulingService --> AvailabilityRepository
+    SchedulingService --> ClosureRepository : closures
+    ClosureService --> ClosureRepository
+    ClosureService --> RoomRepository : room exists
+    ClosureService --> EventRepository : affected events
     SchedulingService ..> SuggestionResult : returns
     SuggestionResult *-- Suggestion
 
     Availability "1" *-- "*" AvailabilityInterval
+    RoomClosures "1" *-- "*" AvailabilityInterval
     Event *-- EventDetails
     Event --> EventStatus
     Event --> AttendanceResponse
@@ -245,16 +281,19 @@ classDiagram
     Room --> RoomFeature
     Student ..> ValidationException : throws
     Availability ..> ValidationException : throws
+    RoomClosures ..> ValidationException : throws
     EventDetails ..> ValidationException : throws
 
     InMemoryStudentRepository ..|> StudentRepository
     InMemoryAvailabilityRepository ..|> AvailabilityRepository
     InMemoryEventRepository ..|> EventRepository
+    InMemoryClosureRepository ..|> ClosureRepository
     JsonRoomRepository ..|> RoomRepository
     JsonDataStore ..> StudentRepository : provides
     JsonDataStore ..> RoomRepository : provides
     JsonDataStore ..> AvailabilityRepository : provides
     JsonDataStore ..> EventRepository : provides
+    JsonDataStore ..> ClosureRepository : provides
     JsonDataStore ..> StorageException : throws
 
     Main ..> JsonDataStore : opens
@@ -268,7 +307,7 @@ The application uses two unchecked exception types for validation and storage er
 
 | Exception | Thrown by | Meaning | Handled by |
 |---|---|---|---|
-| `ValidationException` (domain) | Domain record constructors, `Availability.without`, `Event.withDetails`, `Event.schedule`, `Event.cancel`, `Event.withResponse`, services | Input breaks a rule, or an ID does not exist | `CampusPlanCli` prints `Error: <message>` and shows the menu again. Nothing was stored. |
+| `ValidationException` (domain) | Domain record constructors, `Availability.without`, `RoomClosures.with`, `RoomClosures.without`, `Event.withDetails`, `Event.schedule`, `Event.cancel`, `Event.withResponse`, services | Input breaks a rule, or an ID does not exist | `CampusPlanCli` prints `Error: <message>` and shows the menu again. Nothing was stored. |
 | `StorageException` (persistence) | `JsonDataStore`, `JsonRoomRepository` | A file is missing, corrupt, or could not be written | At startup, `Main` exits for a bad catalogue, or asks `CorruptDataPrompt` about a bad data file. During a session, `CampusPlanCli` prints `Error: <message>`; the store has already undone the change in memory. |
 | `IOException` (Java standard library) | `RosterExportService` | The destination file already exists or the CSV file could not be written | `CampusPlanCli` prints an export error and shows the menu again. Application records remain unchanged. |
 | `InvalidPathException` (Java standard library) | `Path.of` | The supplied export destination is not a valid path | `CampusPlanCli` prints `Error: Invalid destination path.` and shows the menu again. |
@@ -280,7 +319,7 @@ A rejected operation never changes stored data, for two reasons:
 
 ### 1.3 Ownership of mutable data
 
-- **Domain objects never change.** Every domain object is an immutable Java record. Collections inside records (`inviteeIds`, `requiredFeatures`, `responses`, `intervals`) are copied into unmodifiable collections in the constructor, so a caller cannot change a stored record.
+- **Domain objects never change.** Every domain object is an immutable Java record. Collections inside records (`inviteeIds`, `requiredFeatures`, `responses`, `intervals`, including those of `RoomClosures`) are copied into unmodifiable collections in the constructor, so a caller cannot change a stored record.
 - **The store owns the maps.** `JsonDataStore` and the in-memory repositories own the only mutable maps. `findAll` returns an unmodifiable copy.
 - **Services hold no application data.** Services keep references to repositories or other services rather than maintaining their own copies of application records, so they can be created per test. `RosterExportService` reads existing event and student records and builds the CSV locally for each export.
 
@@ -290,19 +329,25 @@ All data is stored in one UTF-8 JSON file, by default `data/campusplan.json`:
 
 ```json
 {
-  "formatVersion": 2,
+  "formatVersion": 3,
   "rooms": [ { "id": "R01", "name": "Maple Hall 101", "capacity": 6, "features": ["WHITEBOARD"] } ],
   "students": [ { "id": "S001", "name": "Amira Castell", "email": "amira.castell@campusplan.example" } ],
   "availability": [ { "studentId": "S001", "intervals": [ { "date": "2026-11-02", "start": "09:00", "end": "11:00" } ] } ],
+  "closures": [ { "roomId": "R01", "intervals": [ { "date": "2026-11-02", "start": "14:00", "end": "16:00" } ] } ],
   "events": [ { "id": "E001", "title": "Capstone project meeting", "inviteeIds": ["S001", "S002"],
                 "firstDay": "2026-11-02", "lastDay": "2026-11-04", "durationMinutes": 120,
                 "requiredFeatures": ["WHITEBOARD"], "minimumAttendance": 2, "status": "SCHEDULED",
                 "responses": { "S001": "PENDING", "S002": "PENDING" },
-                "roomId": "R01", "slot": { "date": "2026-11-02", "start": "13:00", "end": "15:00" } } ]
+                "roomId": "R01", "slot": { "date": "2026-11-02", "start": "13:00", "end": "15:00" },
+                "history": [] } ]
 }
 ```
 
-`roomId` and `slot` are only written for a `SCHEDULED` event; drafts and cancelled events leave them out. Version 2 added these two fields. Version 1 files from P1 still load, and are written back as version 2 on the next save. A scheduled event whose room is not in the file's room list is rejected as corrupt.
+`roomId` and `slot` are only written for a `SCHEDULED` event; drafts and cancelled events leave them out. Version 2 added these two fields. Version 3 (CR-01) added `closures`, one entry per room, and a rescheduling `history` list on every event. `history` is always written empty for now; CR-02 defines its entries. NEEDS_REPLAN is never stored (ADR-006).
+
+Version 1 and 2 files still load, with no closures and empty history. Opening a file writes nothing. Before the first save over a version 1 or 2 file, the original is copied to `campusplan.json.v1-backup` or `campusplan.json.v2-backup`; if that name is taken, a timestamp is added, so an earlier backup is never replaced. If the copy fails, nothing is saved. Every later save is a normal version 3 save.
+
+A scheduled event whose room is not in the file's room list is rejected as corrupt, and so is a closure for an unknown room, the same closure twice, or two closure entries for one room.
 
 ## 2. Interface contracts
 
@@ -338,7 +383,7 @@ The common rules for every operation:
 
 ### 2.2 Scheduling and attendance responses (FR-04, FR-05 and FR-06 delivered)
 
-`SchedulingService`, `Suggestion` and `SuggestionResult` are in `application.scheduling`. `suggest`, `confirm`, `cancel`, `recordResponse` and `eligibleCount` are implemented.
+`SchedulingService`, `Suggestion` and `SuggestionResult` are in `application.scheduling`. `suggest`, `confirm`, `cancel`, `recordResponse` and `eligibleCount` are implemented. The CR-01 operations (`closuresAffecting`, `needsReplan`, `flaggedEvents`) are in section 2.6.
 
 ```java
 public record Suggestion(String roomId, AvailabilityInterval slot,
@@ -360,10 +405,10 @@ public class SchedulingService {
 | `suggest` (delivered) | ID of a `DRAFT` event | A candidate is one room and one start on a 30-minute boundary in the date window, ending by 22:00. Up to 5 valid candidates, ranked by eligible count (highest first), then date and time, then fewest unused seats (room capacity minus invitees), then room ID. Both rejection counts are always set; a candidate that fails a room rule counts only as a room rejection, so the counts never overlap. If none qualify, `top` is empty. | `No event with ID E404.`; `Only DRAFT events can get suggestions; event E001 is SCHEDULED.` The result is read-only and reserves nothing. |
 | `confirm` (delivered) | Event ID and a suggestion previously returned (only its room and time are used) | Event with status `SCHEDULED` and its room and time, saved in one write. Saving it is what reserves the room, because the room-free rule counts every `SCHEDULED` event. Responses are not changed; nobody is accepted automatically. | Checked in this order, and nothing is saved if any fails: the event exists and is a `DRAFT` (`Event E001 is CANCELLED and cannot be scheduled again.`); the room exists; the time fits the event's window and duration; then every room rule and the minimum attendance are checked again against the current data (`That suggestion is no longer valid: room booked for E101 at 13:30-14:30.`, `... only 2 of 4 invitees can attend, fewer than the minimum of 3.`). |
 | `cancel` (delivered) | ID of a `SCHEDULED` event | Event with status `CANCELLED`, responses and planning fields kept, room and time cleared, which releases the room and any accepted time | `Only SCHEDULED events can be cancelled; event E001 is DRAFT.` The CLI checks this and then asks the organizer to type `YES` before calling `cancel`. |
-| `recordResponse` (delivered) | Event ID, student ID, attendance response | Updated scheduled event with the new response, saved after validation. PENDING and DECLINED release any accepted commitment. | Unknown event; event is not SCHEDULED; student is not an invitee; missing response; ACCEPTED when the student lacks full availability or has accepted another overlapping scheduled event. |
+| `recordResponse` (delivered) | Event ID, student ID, attendance response | Updated scheduled event with the new response, saved after validation. PENDING and DECLINED release any accepted commitment. | Unknown event; event is not SCHEDULED; student is not an invitee; missing response; ACCEPTED when the event's room is closed at any minute of its time (CR-01, section 2.6), the student lacks full availability, or has accepted another overlapping scheduled event. |
 | `eligibleCount` (delivered) | ID of a SCHEDULED event | Number of invitees who satisfy the availability and accepted-event conflict rules, independently of their response to this event. Read-only. | Unknown event; event is not SCHEDULED. |
 
-**Data ownership:** `SchedulingService` is built from the `EventRepository`, `RoomRepository` and `AvailabilityRepository`. `suggest` and `eligibleCount` only read them, through a read-only `Schedule` snapshot of the events and availability. `confirm`, `cancel` and `recordResponse` write events only through `EventRepository.save`, once per operation, after every check has passed. `Suggestion` and `SuggestionResult` are immutable records owned by the caller; the CLI looks up student and room names for display.
+**Data ownership:** `SchedulingService` is built from the `EventRepository`, `RoomRepository`, `AvailabilityRepository` and (since CR-01) `ClosureRepository`. `suggest`, `eligibleCount` and the NEEDS_REPLAN operations only read them, through a read-only `Schedule` snapshot of the events, availability and room closures. It never writes closures. `confirm`, `cancel` and `recordResponse` write events only through `EventRepository.save`, once per operation, after every check has passed. `Suggestion` and `SuggestionResult` are immutable records owned by the caller; the CLI looks up student and room names for display.
 
 `Event` has nullable fields `roomId` and `slot` (an `AvailabilityInterval` holding the date, start and end), which are set only when the status is `SCHEDULED`. They were added for FR-04 so the rules could check scheduled events, and FR-05 saves them in data file format version 2 (section 1.4). `Event.schedule` and `Event.cancel` make the two status changes, so the rule that only a draft can be scheduled and only a scheduled event can be cancelled lives in one place.
 
@@ -379,9 +424,9 @@ The CLI records responses through menu option 17 and displays eligibility and re
 |---|---|
 | `XRepository.findAll()` | Unmodifiable list in insertion order. Never null. |
 | `XRepository.findById(id)` | `Optional.empty()` if the ID is unknown. Never throws for an unknown ID. |
-| `XRepository.delete(id)` | Students, availability and events only (FR-08). Removes the record if it exists; an unknown ID writes nothing. With `JsonDataStore` a failed write throws `StorageException` and keeps the record in its place. Only used to undo a create, since the application never deletes records otherwise. |
+| `XRepository.delete(id)` | Students, availability, events and room closures only (FR-08). Removes the record if it exists; an unknown ID writes nothing. With `JsonDataStore` a failed write throws `StorageException` and keeps the record in its place. Only used to undo a create, since the application never deletes records otherwise. |
 | `XRepository.save(record)` | Inserts the record, or replaces the one with the same ID. Assumes the record is valid. With `JsonDataStore` it writes the file before returning. On a write failure it throws `StorageException`, restores the previous value, and leaves the old file intact. Saving an unchanged record writes nothing. |
-| `JsonDataStore.open(file, catalogue)` | Missing file: an empty store with the catalogue rooms, and no file is written. Invalid file: throws `StorageException` naming the file, the line and column, and the problem; the file is not changed. |
+| `JsonDataStore.open(file, catalogue)` | Missing file: an empty store with the catalogue rooms, and no file is written. Invalid file, or a format version other than 1 to 3: throws `StorageException` naming the file, the line and column, and the problem; the file is not changed. A version 1 or 2 file loads with no closures and empty history and is backed up before its first save (section 1.4). |
 | `JsonDataStore.setAside(file)` | Renames the file to `<name>.corrupt-<timestamp>` with its contents unchanged and returns the new path. |
 | `JsonDataStore.loadSeed(json)` | Only into an empty store (otherwise `ValidationException`). Corrupt seed data throws `StorageException` and leaves the store empty. |
 
@@ -407,9 +452,9 @@ public class CommandHistory {
 
 | Rule | Contract |
 |---|---|
-| Successful mutations | Every successful create, edit, availability change, confirmation, cancellation and attendance response goes through `CommandHistory.run`. The services do this themselves, so the CLI cannot forget a route. |
+| Successful mutations | Every successful create, edit, availability change, confirmation, cancellation, attendance response and room closure change goes through `CommandHistory.run`. The services do this themselves, so the CLI cannot forget a route. |
 | Attendance commitments (FR-06) | Undo and redo restore saved records directly and do not re-run the FR-06 checks. The data stays consistent because every change is in the history and undo is last-in-first-out: to undo an availability change that an acceptance relied on, the later acceptance must be undone first, and a new change after an undo clears redo, so an acceptance cannot be redone over availability that was removed after it was undone. |
-| Wiring | `Main` creates one `CommandHistory` and passes it to `StudentService`, `AvailabilityService`, `EventService`, `SchedulingService` and `CampusPlanCli`. Each service also has a constructor without a history (it then makes its own), which the unit tests use. |
+| Wiring | `Main` creates one `CommandHistory` and passes it to `StudentService`, `AvailabilityService`, `EventService`, `SchedulingService`, `ClosureService` and `CampusPlanCli`. Each P1 and P2 service also has a constructor without a history (it then makes its own), which the unit tests use. `ClosureService` always takes one. |
 | Changes that change nothing | Editing a student or draft to the same values, adding availability that is already covered, or recording the response an invitee already has, saves nothing and is not recorded, so undo never "undoes" a no-op. |
 | Failed operations and exports | A command that throws is not added to history. Exports, seed loading and read-only operations never enter history. |
 | Capacity | No limit within a session, so at least 20 operations can always be undone. Commands only hold references to immutable records. |
@@ -465,6 +510,30 @@ described in section 2.4.
 CSV contents, escaping, UTF-8 encoding, attendance responses and
 invalid export destinations.
 
+### 2.6 Room closures and NEEDS_REPLAN (CR-01, FR-09)
+
+`ClosureService` is in the application package and is built from the `ClosureRepository`, the `RoomRepository`, the `EventRepository` and the shared `CommandHistory`. A room's closures are one `RoomClosures` record, holding its closures as `AvailabilityInterval`s, so they follow the same 30-minute and opening-hour rules as availability. Unlike availability, overlapping closures are not merged, so each one can be removed on its own.
+
+| Operation | Input | Result | Validation failures |
+|---|---|---|---|
+| `ClosureService.add` | Room ID, date, start, end | The stored closure. Saved through the history (`Close R01 on 2026-11-02 14:00-16:00`). Overlapping closures of the same room are kept as separate entries. | `No room with ID R99.`; the interval rules; `R01 is already closed on 2026-11-02 14:00-16:00.` |
+| `ClosureService.remove` | Room ID and the exact date and times the closure was added with | The removed closure. Saved through the history (`Reopen R01 on ...`). Other closures stay, even overlapping ones. | `No room with ID R99.`; the interval rules; `R01 has no closure on 2026-11-02 14:00-15:00.` |
+| `ClosureService.list` | – | Each room's closures, by room ID, each sorted by date, start and end. Rooms with none are left out. | – |
+| `ClosureService.affectedEvents` | Room ID and a closure | The SCHEDULED events in that room whose time overlaps the closure. Read-only. | – |
+| `SchedulingService.closuresAffecting` | Event ID | The closures of the event's room that overlap its time, or an empty list if it is not SCHEDULED. Read-only. | Unknown event |
+| `SchedulingService.needsReplan` | Event ID | True if `closuresAffecting` is not empty. | Unknown event |
+| `SchedulingService.flaggedEvents` | – | Every SCHEDULED event that needs a replan, in stored order. | – |
+
+How closures affect the rest of the application:
+
+- **New bookings.** `RoomOpenRule` is a room rule (section 3.2), so `suggest` never offers a room at a time it is closed, those candidates count as rejected for the room, and `confirm` rejects a suggestion that became stale (`That suggestion is no longer valid: room closed 14:00-16:00.`).
+- **Acceptance.** `recordResponse` rejects ACCEPTED when the event's own room and time overlap a closure (`Cannot accept event E001: R01 is closed 14:00-16:00 on 2026-11-02.`). PENDING and DECLINED are still saved.
+- **Existing plans are kept.** A closure never changes an event. A flagged event keeps its status, room, time and responses, still occupies its room (`RoomFreeRule`), and its ACCEPTED invitees keep their commitments (`NoConflictRule`).
+- **NEEDS_REPLAN is derived.** It is worked out from the current closures every time it is asked for and never saved, so it clears as soon as the last overlapping closure is removed or the event is cancelled, and it is correct after undo, redo and a restart (ADR-006). A closure that only touches the event's time does not flag it.
+- **CLI.** Options 21, 22 and 23 add, remove and list closures. Adding names the events that now need a replan; removing names the events that no longer do. The event list (option 13) shows a flagged event as `SCHEDULED NEEDS_REPLAN`, and viewing it (option 12) adds a `Needs replan:` line naming the closures.
+
+**Tests:** `RoomClosuresTest`, `RoomOpenRuleTest`, `ClosureServiceTest`, `SchedulingServiceClosureTest`, `JsonDataStoreTest`, `JsonDataStoreMigrationTest` and `CampusPlanCliClosureAcceptanceTest` cover AC-14 to AC-16 in `requirements-p3.md`.
+
 ## 3. Design patterns
 
 ### 3.1 Command: reversible operations (delivered for FR-08)
@@ -498,28 +567,30 @@ classDiagram
     class AvailabilityService
     class EventService
     class SchedulingService
+    class ClosureService
     CommandHistory o-- Command
     SaveRecordCommand ..|> Command
     StudentService --> CommandHistory : run
     AvailabilityService --> CommandHistory : run
     EventService --> CommandHistory : run
     SchedulingService --> CommandHistory : run
+    ClosureService --> CommandHistory : run
     CampusPlanCli --> CommandHistory : undo / redo
 ```
 
 | Item | Detail |
 |---|---|
-| Participants | `Command` (interface), `CommandHistory` (invoker), `SaveRecordCommand` (concrete command), the repositories (receivers), the four services (clients that create and run commands) and `CampusPlanCli` (asks for undo and redo). Files: `application/command/Command.java`, `CommandHistory.java`, `SaveRecordCommand.java`. |
+| Participants | `Command` (interface), `CommandHistory` (invoker), `SaveRecordCommand` (concrete command), the repositories (receivers), the five services (clients that create and run commands, including `ClosureService` from CR-01) and `CampusPlanCli` (asks for undo and redo). Files: `application/command/Command.java`, `CommandHistory.java`, `SaveRecordCommand.java`. |
 | Collaboration | A service checks the rules and builds the new immutable record, then wraps it with the record it replaces (or none, for a create) in a `SaveRecordCommand` and passes it to `CommandHistory.run`, which saves it. `undo()` saves the `before` record again, or deletes a created record; `redo()` saves the `after` record again. |
-| Benefits | One undo and redo mechanism for every operation. A room reservation is part of the event record, so scheduling and cancelling are undone with one command. Undo is easy to test without the CLI. Immutable records make `before` and `after` snapshots cheap and safe. Routing through the services means the CLI only needs the two menu options. |
+| Benefits | One undo and redo mechanism for every operation. CR-01 closures needed no new command class: a room's closures are one record, so adding or removing a closure is one `SaveRecordCommand`. A room reservation is part of the event record, so scheduling and cancelling are undone with one command. Undo is easy to test without the CLI. Immutable records make `before` and `after` snapshots cheap and safe. Routing through the services means the CLI only needs the two menu options. |
 | Costs | One more class per kind of change. Every mutation has to be routed through the history, so a forgotten route breaks undo silently. Tests must cover every route. |
 | Simpler alternative | Snapshot the whole store before each change and restore it on undo (Memento). It's simpler, but it copies all data for every change and can't describe what is being undone. We may still use it inside `CompositeCommand` if per-record undo becomes complex. |
 | Not needed yet | The planned `CompositeCommand` was not built, because every current user action changes exactly one record. It will be added when a single action changes several records (CR-02 replacement plans in P3). |
-| Tests | `CommandHistoryTest`: undo and redo order, new mutation clears redo, 25 operations undone and redone, failed command not recorded, nothing to undo or redo, failed undo or redo can be retried. `UndoRedoIntegrationTest`: every student, availability and event change undone and redone over a real data file, 20 mixed operations back to empty and forward again, the restored state reloaded after a restart, a failed undo save. `ScheduleUndoTest`: undoing a confirmation restores DRAFT and frees the room, redo, a new booking clearing redo, undoing a cancellation. `CampusPlanCliUndoAcceptanceTest`: the same scenarios through options 19 and 20, including exports and rejected input staying out of the history. |
+| Tests | `CommandHistoryTest`: undo and redo order, new mutation clears redo, 25 operations undone and redone, failed command not recorded, nothing to undo or redo, failed undo or redo can be retried. `UndoRedoIntegrationTest`: every student, availability and event change undone and redone over a real data file, 20 mixed operations back to empty and forward again, the restored state reloaded after a restart, a failed undo save. `ScheduleUndoTest`: undoing a confirmation restores DRAFT and frees the room, redo, a new booking clearing redo, undoing a cancellation. `CampusPlanCliUndoAcceptanceTest`: the same scenarios through options 19 and 20, including exports and rejected input staying out of the history. `ClosureServiceTest` and `CampusPlanCliClosureAcceptanceTest`: undoing and redoing adding and removing a closure, and the NEEDS_REPLAN flag following. |
 
-### 3.2 Strategy: scheduling and attendance rules (delivered for FR-04, reused for FR-06)
+### 3.2 Strategy: scheduling and attendance rules (delivered for FR-04, reused for FR-06, extended for CR-01)
 
-**Problem.** FR-04 needs every rejected candidate, and every ineligible invitee, to be explained ("room holds 5, event invites 6", "not available 13:00-15:00", "already accepted E002"). Room failures must be counted before attendance failures. CR-01 in P3 will add room closures as a new reason. Writing all the checks in one long method would mix the rules with the ranking and make each new rule an edit to that method.
+**Problem.** FR-04 needs every rejected candidate, and every ineligible invitee, to be explained ("room holds 5, event invites 6", "not available 13:00-15:00", "already accepted E002"). Room failures must be counted before attendance failures. CR-01 in P3 added room closures as a new reason ("room closed 14:00-16:00"). Writing all the checks in one long method would mix the rules with the ranking and make each new rule an edit to that method.
 
 ```mermaid
 classDiagram
@@ -535,11 +606,14 @@ classDiagram
         <<record>>
         events
         availability
+        closures
         +availabilityOf(studentId) Availability
         +scheduledOverlapping(slot) List~Event~
+        +closuresOverlapping(roomId, slot) List~AvailabilityInterval~
     }
     class CapacityRule
     class FeatureRule
+    class RoomOpenRule
     class RoomFreeRule
     class AvailabilityRule
     class NoConflictRule
@@ -554,6 +628,7 @@ classDiagram
     InviteeRule ..> Schedule : reads
     CapacityRule ..|> RoomRule
     FeatureRule ..|> RoomRule
+    RoomOpenRule ..|> RoomRule
     RoomFreeRule ..|> RoomRule
     AvailabilityRule ..|> InviteeRule
     NoConflictRule ..|> InviteeRule
@@ -563,16 +638,16 @@ classDiagram
 
 | Item | Detail |
 |---|---|
-| Participants | `RoomRule` and `InviteeRule` (strategy interfaces); concrete rules `CapacityRule`, `FeatureRule`, `RoomFreeRule`, `AvailabilityRule`, `NoConflictRule`; `Schedule` (read-only snapshot of existing events and availability that the rules check against); `SchedulingService` (context). Files: `application/scheduling/*.java`. |
-| Collaboration | For each candidate, `SchedulingService` applies the room rules in the order capacity, features, room free. The first failure rejects the candidate for its room. If the room passes, it applies every invitee rule to each invitee to build the eligible list and the ineligible reasons (an invitee who fails both rules gets both reasons, joined by `; `), then ranks the valid candidates. FR-06 reuses the invitee rules to validate accepted responses and calculate current eligibility, excluding the event being evaluated from the snapshot. |
-| Benefits | Each rule is small and unit-tested on its own, including boundary cases. The reasons shown to the organizer come straight from the rules. CR-01 adds a `ClosureRule` without changing the ranking code. The order of the list fixes the "room failures first" counting rule. Reusing the invitee rules also keeps attendance validation consistent with scheduling suggestions without duplicating the availability and conflict logic. |
-| Costs | Five or six small classes instead of one method, and an extra layer to follow when reading `suggest`. Rules must not depend on each other. |
+| Participants | `RoomRule` and `InviteeRule` (strategy interfaces); concrete rules `CapacityRule`, `FeatureRule`, `RoomOpenRule` (CR-01), `RoomFreeRule`, `AvailabilityRule`, `NoConflictRule`; `Schedule` (read-only snapshot of existing events, availability and room closures that the rules check against); `SchedulingService` (context). Files: `application/scheduling/*.java`. |
+| Collaboration | For each candidate, `SchedulingService` applies the room rules in the order capacity, features, room open, room free. The first failure rejects the candidate for its room. If the room passes, it applies every invitee rule to each invitee to build the eligible list and the ineligible reasons (an invitee who fails both rules gets both reasons, joined by `; `), then ranks the valid candidates. FR-06 reuses the invitee rules to validate accepted responses and calculate current eligibility, excluding the event being evaluated from the snapshot. |
+| Benefits | Each rule is small and unit-tested on its own, including boundary cases. The reasons shown to the organizer come straight from the rules. CR-01 added `RoomOpenRule` to the room rule list without changing the ranking code, so suggestions, confirmations and the rejection counts respect closures with no other change. The order of the list fixes the "room failures first" counting rule. Reusing the invitee rules also keeps attendance validation consistent with scheduling suggestions without duplicating the availability and conflict logic. |
+| Costs | Six small classes instead of one method, and an extra layer to follow when reading `suggest`. Rules must not depend on each other. |
 | Simpler alternative | One `suggest` method with an if-chain per rule. It's fine for a fixed rule set, but every new rule (closures in P3) edits the most complex method, and the reasons have to be built by hand in several places. |
-| Tests | One test class per rule with boundary values: `CapacityRuleTest` (capacity equal to invitees, one short), `FeatureRuleTest`, `RoomFreeRuleTest` (adjacent 12:00-13:00 and 14:00-15:00 allowed, four kinds of overlap rejected), `AvailabilityRuleTest`, `NoConflictRuleTest` (adjacent accepted event allowed; PENDING and DECLINED ignored). `SchedulingServiceTest` covers the brief's acceptance table: five of six eligible, minimum six, room too small, adjacent reservations, accepted elsewhere, the tie-break order and 10 repeated searches, plus opening-hour boundaries and the no-result counts. `CampusPlanCliSuggestionAcceptanceTest` checks the explanation printed by the CLI. FR-06 extends `SchedulingServiceTest` with response validation, overlapping commitments, adjacent events, commitment release and eligibility calculation tests. |
+| Tests | One test class per rule with boundary values: `CapacityRuleTest` (capacity equal to invitees, one short), `FeatureRuleTest`, `RoomFreeRuleTest` (adjacent 12:00-13:00 and 14:00-15:00 allowed, four kinds of overlap rejected), `AvailabilityRuleTest`, `NoConflictRuleTest` (adjacent accepted event allowed; PENDING and DECLINED ignored). `SchedulingServiceTest` covers the brief's acceptance table: five of six eligible, minimum six, room too small, adjacent reservations, accepted elsewhere, the tie-break order and 10 repeated searches, plus opening-hour boundaries and the no-result counts. `CampusPlanCliSuggestionAcceptanceTest` checks the explanation printed by the CLI. FR-06 extends `SchedulingServiceTest` with response validation, overlapping commitments, adjacent events, commitment release and eligibility calculation tests. CR-01 adds `RoomOpenRuleTest` (overlapping times rejected, touching times, other rooms and dates allowed, overlapping closures all named) and `SchedulingServiceClosureTest` (closed candidates counted as room rejections, stale suggestions, blocked acceptance, the NEEDS_REPLAN flag). |
 
 ### 3.3 Patterns already in the P1 code
 
-- **Repository.** The `StudentRepository`, `RoomRepository`, `AvailabilityRepository` and `EventRepository` interfaces hide storage from the services, with in-memory and JSON implementations. The brief requires this, so it is not counted as one of the two patterns above.
+- **Repository.** The `StudentRepository`, `RoomRepository`, `AvailabilityRepository`, `EventRepository` and `ClosureRepository` interfaces hide storage from the services, with in-memory and JSON implementations. The brief requires this, so it is not counted as one of the two patterns above.
 - **Immutable value objects.** All domain records are immutable. This is what makes the planned Command snapshots safe.
 
 ## 4. Architecture decision records
@@ -596,7 +671,7 @@ classDiagram
 | **Context** | FR-03 and NFR-05 require that data survive restarts and that a failed save never silently discards the previous valid file. A corrupt file must produce a clear error and must not be overwritten. P3 (CR-01) must load P2 files, so the format needs a version. Seed data loads only into an empty application. |
 | **Alternatives** | 1. One file per collection. Each write is smaller, but a crash between files can leave students and events out of step. 2. An embedded database (H2 or SQLite). It's transactional, but it adds a dependency, the brief asks for JSON, and it's harder to inspect. 3. Save only when quitting. It's simple, but a crash loses the whole session. 4. One JSON file holding everything, rewritten after each change through a temporary file and an atomic move (chosen). |
 | **Decision** | `JsonDataStore` holds all data and provides the repository interfaces. Every `save` writes `campusplan.json.tmp` and then moves it over `campusplan.json`. If the write fails, the in-memory change is undone and `StorageException` is thrown. Loading validates every record and cross-reference and rejects unknown format versions without changing the file. The operator may then set the file aside (renamed, never deleted) after typing YES. |
-| **Consequences** | A crash leaves either the old or the new file, never a half-written one. Every change rewrites the whole file, which is acceptable for the brief's sizes (about 100 events). Validating on load means a hand-edited file with one bad record is refused, not partly loaded. `formatVersion` lets P3 migrate P2 files. |
+| **Consequences** | A crash leaves either the old or the new file, never a half-written one. Every change rewrites the whole file, which is acceptable for the brief's sizes (about 100 events). Validating on load means a hand-edited file with one bad record is refused, not partly loaded. `formatVersion` lets P3 migrate P2 files, which CR-01 does (ADR-006). |
 | **Validation evidence** | `JsonDataStoreTest`: round trip with the same IDs, UTF-8 names, corrupt, empty, cut-off and newer-version files rejected byte-for-byte unchanged, failed save keeps the previous file, interrupted save ignored, unchanged save not written, set-aside keeps identical contents. `CampusPlanCliPlanningAcceptanceTest#demoSliceSurvivesRestart`. |
 
 ### ADR-003: Command pattern for undo and redo
@@ -631,3 +706,14 @@ classDiagram
 | **Decision** | Add `recordResponse` and `eligibleCount` to `SchedulingService`, reusing `AvailabilityRule` and `NoConflictRule` with the current event excluded from the snapshot. Add `Event.withResponse` to create immutable updated events. Extend `AvailabilityService` with an `EventRepository` dependency to validate proposed availability removals against accepted scheduled events before saving. |
 | **Consequences** | Scheduling suggestions and attendance validation use consistent eligibility rules. No new persistence format or repository interface is required. Availability removal now depends on event records, and `SchedulingService` has additional responsibilities. Failed validation leaves stored records unchanged. Eligibility is calculated when requested rather than stored separately. |
 | **Validation evidence** | 42 new tests across `EventTest`, `SchedulingServiceTest`, `AvailabilityServiceTest` and `CampusPlanCliSchedulingAcceptanceTest`. All 353 tests passed on the FR-06 feature branch on 2026-11-29. Manual verification covered response changes, eligibility recalculation, commitment release, availability removal, persistence after restart and CSV export compatibility. Implementation: issue #10, commit `a7632c1`. |
+
+### ADR-006: Store closures per room and derive NEEDS_REPLAN
+
+| | |
+|---|---|
+| **Status** | Accepted (P3, CR-01) |
+| **Context** | CR-01 needs closures that block new bookings and acceptances, a NEEDS_REPLAN flag that clears as soon as the last overlapping closure is removed, undo for closure changes (FR-08), and loading of P2 files with a backup. Booked events must keep their room, status and responses. |
+| **Alternatives** | 1. Store NEEDS_REPLAN on the event when a closure is added. This is simple to display, but every closure add, remove, undo and redo must find and update the right events, and a missed case leaves a wrong flag saved in the file. 2. Add a NEEDS_REPLAN event status. The brief requires the status to stay SCHEDULED, and every status check in FR-05 to FR-08 would change. 3. Store each closure as its own record with an ID. This allows removal by ID, but adds an ID sequence, and a room's closures would be spread over many records. 4. Store one closure record per room, and work out the flag from the current closures whenever it is shown (chosen). |
+| **Decision** | `RoomClosures(roomId, intervals)` is saved per room through a `ClosureRepository`, like availability per student, but overlapping intervals are not merged, so each closure can be removed on its own. A closure is identified by its room and exact interval, so a duplicate is simply the same values twice. NEEDS_REPLAN is calculated by `SchedulingService` from the SCHEDULED events and the current closures, and is never saved. Closures are applied by a new `RoomOpenRule` in the existing room rule list (Strategy), and by one check in `recordResponse`. The data file moves to version 3, with closures and an empty per-event history, and an older file is backed up before its first version 3 save. |
+| **Consequences** | The flag can never be out of date, including after undo, redo and restart, because nothing about it is stored. Adding or removing a closure changes one record, so the existing `SaveRecordCommand` undoes it. Suggestions and confirmations respect closures without changes to the ranking code. Showing the flag means checking each scheduled event against its room's closures, which is quick at the brief's sizes (100 events). Removing a closure needs the exact values it was added with, which option 23 shows. Removing a room's last closure leaves an empty record for that room, as removing all of a student's availability does; an empty record does not count as data, so the sample data is still offered to an otherwise empty application. |
+| **Validation evidence** | 73 new tests: `RoomClosuresTest` (11), `RoomOpenRuleTest` (9), `SchedulingServiceClosureTest` (16), `ClosureServiceTest` (10), `JsonDataStoreTest` (4 new, including a failed closure save), `JsonDataStoreMigrationTest` (10, on a copy of the retained `sample-data/campusplan-p2.json`) and `CampusPlanCliClosureAcceptanceTest` (13). All 479 tests passed on `feat/CR-01` on 2026-12-07, with 98.6% line coverage in `domain` and 99.3% across the application packages. Turning off the backup, `RoomOpenRule`, the acceptance check or the empty-record rule makes the matching tests fail. A run of the application on a copy of the P2 file showed the closure, the flag in the event list and view, the version 3 save and the `.v2-backup` file. |

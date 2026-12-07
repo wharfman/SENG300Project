@@ -28,8 +28,8 @@ The client asked for a way to record that a room is unexpectedly closed after ev
 | Application | `application/ClosureService.java` (new) | Add, remove and list closures; each add and remove goes through `CommandHistory`. Reports the SCHEDULED events each closure affects. | Keeps the rules out of the CLI (ADR-001); closures can be undone (FR-08). |
 | Application | `application/scheduling/RoomOpenRule.java` (new) | A `RoomRule` that fails if the room has a closure overlapping the candidate time, with the reason "room closed 13:00-15:00". Added to `ROOM_RULES` after `FeatureRule` and before `RoomFreeRule`. | Closures block suggestions (FR-04) and confirmations (FR-05) through the existing Strategy rules, with no change to the ranking code. |
 | Application | `application/scheduling/Schedule.java` | Holds the closures, with `closuresOverlapping(roomId, slot)`. | The rules read only from the snapshot. |
-| Application | `application/scheduling/SchedulingService.java` | `recordResponse` rejects ACCEPTED when the event's own room and time overlap a closure. New `needsReplan(eventId)` and `flaggedEvents()`. | Closures block acceptance. The flag is derived, never stored. |
-| UI | `ui/CampusPlanCli.java` | New options 21 (Add room closure), 22 (Remove room closure) and 23 (List room closures). Event list and event view show `NEEDS_REPLAN` and the closures that cause it. | Organizer access. |
+| Application | `application/scheduling/SchedulingService.java` | `recordResponse` rejects ACCEPTED when the event's own room and time overlap a closure. New `closuresAffecting(eventId)`, `needsReplan(eventId)` and `flaggedEvents()`. | Closures block acceptance. The flag is derived, never stored. |
+| UI | `ui/CampusPlanCli.java` | New options 21 (Add room closure), 22 (Remove room closure) and 23 (List room closures). The event list shows `SCHEDULED NEEDS_REPLAN`, and the event view adds a `Needs replan:` line naming the closures that cause it. | Organizer access. |
 | UI | `Main.java` | Wires `ClosureService` and passes closures into `SchedulingService`. | |
 | Docs | `README.md`, `design.md`, `traceability.csv`, `test-strategy.md`, `changelog.md` | New menu options, format version 3, backup file, decision record, test rows. | Documentation must match the code. |
 
@@ -45,11 +45,11 @@ The client asked for a way to record that a room is unexpectedly closed after ev
 | Risk | Where | How it is covered |
 |---|---|---|
 | A new room rule changes FR-04 results or rejection counts when there are no closures | `SchedulingService.suggest` | The full FR-04 and FR-05 suites run unchanged; with no closures, `RoomOpenRule` always passes. |
-| Changing the format version breaks loading of P1 and P2 files | `JsonDataStore.read` | Load tests for a version 1 file, the bundled samples, and the retained `campusplan-p2.json`, checking every ID and response. |
-| The version error message changes from "expected 1 to 2" | `JsonDataStoreTest#rejectsUnknownFormatVersion` | Updated to "expected 1 to 3"; a version 4 file is still refused unchanged. |
+| Changing the format version breaks loading of P1 and P2 files | `JsonDataStore.parse` and `validate` | Load tests for a version 1 file, the bundled samples, and the retained `campusplan-p2.json`, checking every ID and response. |
+| The version error message changes from "expected 1 to 2" | `JsonDataStoreTest#rejectsUnknownFormatVersion` | That test only checks the message names the version. `JsonDataStoreMigrationTest#newerVersionIsRefused` checks "expected 1 to 3" and that a version 4 file is refused unchanged. |
 | The backup is skipped, or overwrites an earlier backup | `JsonDataStore.persist` | Tests for the backup's contents, a second save making no second backup, and an existing backup never being replaced. |
 | Menu numbers shift for existing options | `CampusPlanCli` menu tests | New options are added after 20, so 0-20 keep their numbers. |
-| Acceptance blocked on an unaffected event | `recordResponse` | Tests that a closure on another room, or at an adjacent time (14:00-15:00 next to 13:00-14:00), does not block acceptance. |
+| Acceptance blocked on an unaffected event | `recordResponse` | Tests that a closure on another room, or at an adjacent time (15:00-16:00 next to an event at 13:00-15:00), does not block acceptance. |
 | Undo of a closure leaves the flag wrong | `CommandHistory`, `needsReplan` | Tests that undoing an add clears the flag and undoing a remove brings it back. |
 
 ## 2. Use cases
@@ -67,7 +67,7 @@ The client asked for a way to record that a room is unexpectedly closed after ev
 Main flow (adding a closure):
 
 1. The organizer chooses 21 and enters the room ID (R01), the date (2026-11-02), the start time (14:00) and the end time (16:00), in the same formats as availability.
-2. The system checks the room exists and the interval follows the availability rules.
+2. The system checks the room exists as soon as its ID is entered, then that the interval follows the availability rules.
 3. The system checks R01 does not already have exactly this closure.
 4. The system saves the closure and prints `Closed R01 Maple Hall 101 on 2026-11-02 14:00-16:00.`
 5. The system lists the SCHEDULED events the closure affects, for example `Needs replan: E001 Capstone project meeting (R01, 2026-11-02 13:00-15:00)`, or `No scheduled events are affected.`
@@ -80,7 +80,7 @@ Alternate flows:
 
 Exceptions (each prints an `Error:` line, and nothing changes):
 
-- 2a. The room doesn't exist: `Error: No room with ID R99.`
+- 2a. The room doesn't exist: `Error: No room with ID R99.` The date and times are not asked for.
 - 2b. The date or time is invalid. The messages are the same as for availability, for example `Error: Times must be on a 30-minute boundary, such as 09:00 or 09:30.`
 - 3b. The closure already exists: `Error: R01 is already closed on 2026-11-02 14:00-16:00.`
 - A1a. There is no closure with exactly those values: `Error: R01 has no closure on 2026-11-02 14:00-16:00.`
@@ -113,7 +113,7 @@ Alternate flows:
 
 Exceptions (each prints an `Error:` line, and nothing changes):
 
-- A4. The organizer records ACCEPTED for S003 on E001: `Error: Cannot accept event E001: R01 is closed 14:00-16:00 on 2026-11-02.`
+- A4. The organizer records ACCEPTED for S004 (PENDING) on E001: `Error: Cannot accept event E001: R01 is closed 14:00-16:00 on 2026-11-02.`
 
 ### UC-16 Open a data file saved by an earlier release
 
@@ -185,7 +185,7 @@ Setup: the retained P2 file, where E001 is SCHEDULED in R01 on 2026-11-02 13:00-
 - **AC-15.8** Given E001 is flagged, when suggestions are generated for another draft on 2026-11-02, then R01 is not suggested at any time overlapping 13:00-15:00 (still booked by E001) or 14:00-16:00 (closed).
 - **AC-15.9** Given R01 is closed on 2026-11-03 13:00-15:00, when suggestions are generated for a draft on that day, then R01 at any overlapping time is rejected for the room with the reason `room closed 13:00-15:00`, and R01 at 15:00-16:00 can still be suggested.
 - **AC-15.10** Given a suggestion for R01 that was shown before R01 was closed at that time, when it is confirmed, then it is rejected with `That suggestion is no longer valid: room closed ...` and no record changes.
-- **AC-15.11** Given E001 is flagged, when S003 is recorded as ACCEPTED, then an error says R01 is closed, and S003 stays PENDING.
+- **AC-15.11** Given E001 is flagged, when S004 is recorded as ACCEPTED, then an error says R01 is closed, and S004 stays PENDING.
 - **AC-15.12** Given E001 is flagged, when S001 is recorded as DECLINED, then it is saved, and S001's commitment is released.
 - **AC-15.13** Given E001 is flagged, when S001 (already ACCEPTED) is listed in the roster export, then their response is still ACCEPTED.
 - **AC-15.14** Given E001 is flagged, when S001 tries to accept another event overlapping 13:00-15:00, then it is rejected, because S001's commitment to E001 is kept.
@@ -206,20 +206,20 @@ User story: As the organizer, I want my P2 data to open in P3 without changes so
 - **AC-16.7** Given a version 3 file, when a change is saved, then no backup is made.
 - **AC-16.8** Given the backup can't be written (for example a read-only folder), when the first change is saved, then an `Error:` line is shown, the change is not applied, and the original file is unchanged.
 - **AC-16.9** Given a version 2 file that is damaged or breaks a rule, when CampusPlan starts, then the error names the file and the problem, and the file is unchanged.
-- **AC-16.10** Given a version 3 file with a closure for a room that doesn't exist, or the same closure twice, when CampusPlan starts, then it is reported as corrupt and the file is unchanged.
+- **AC-16.10** Given a version 3 file with a closure for a room that doesn't exist, the same closure twice, or two closure entries for one room, when CampusPlan starts, then it is reported as corrupt and the file is unchanged.
 - **AC-16.11** Given a version 4 file, when CampusPlan starts, then it is refused as written by a newer release, and the file is unchanged.
 - **AC-16.12** Given the bundled sample datasets (version 1), when one is loaded into an empty application, then it loads as before, is saved in version 3, and no backup is made, because there was no earlier data file.
 - **AC-16.13** Given a migrated file, when CampusPlan is restarted, then it loads as version 3 with the same records.
 
 ## 4. Migration approach
 
-1. **Read every supported version.** `JsonDataStore` accepts format versions 1, 2 and 3. A missing `closures` list, or a missing `history` on an event, is read as empty, so version 1 and 2 files load without edits. Any other version is refused without touching the file, as now.
-2. **Validate before anything else.** The existing load checks still run on migrated data: every reference must exist, and every record must pass the same rules as typed input. A version 3 file must also have closures for known rooms, with no exact duplicates. Any failure goes through the existing corrupt-file path (`CorruptDataPrompt`): quit by default, or set the file aside after `YES`. The original is never overwritten.
-3. **Remember the version that was loaded.** The store keeps the format version it read. Opening a file never writes it.
-4. **Back up on the first migrated save.** In `persist`, if the loaded version is older than 3 and no backup has been made yet, the original file is copied to `campusplan.json.v<old version>-backup` before the temporary file is written. An existing backup is never replaced: a timestamp is added to the new one's name. If the copy fails, `persist` throws `StorageException`, the in-memory change is rolled back (existing behaviour), and the original is untouched.
-5. **Save in version 3.** The normal temporary-file-and-move save then writes version 3. From then on the loaded version counts as 3, so no further backups are made.
+1. **Read every supported version.** `JsonDataStore` accepts format versions 1, 2 and 3. Version 1 and 2 files have no `closures` list and no `history`; a missing `closures` list is read as empty, and every event starts with empty history, so these files load without edits. Any other version is refused without touching the file, as now.
+2. **Validate before anything else.** The existing load checks still run on migrated data: every reference must exist, and every record must pass the same rules as typed input. A version 3 file must also have closures for known rooms, with no exact duplicate closure and at most one closure entry per room. Any failure goes through the existing corrupt-file path (`CorruptDataPrompt`): quit by default, or set the file aside after `YES`. The original is never overwritten.
+3. **Remember whether the file needs a backup.** If the file it read is version 1 or 2, the store remembers that version until the backup is made. Opening a file never writes it.
+4. **Back up on the first migrated save.** In `persist`, if the file was version 1 or 2 and no backup has been made yet, the original file is copied to `campusplan.json.v<old version>-backup` before the temporary file is written. An existing backup is never replaced: a timestamp is added to the new one's name. If the copy fails, `persist` throws `StorageException`, the in-memory change is rolled back (existing behaviour), and the original is untouched.
+5. **Save in version 3.** The normal temporary-file-and-move save then writes version 3. Once the backup is made it is never made again in that session, and the file is now version 3, so later sessions make none either.
 6. **Seed data.** Loading a bundled sample into an empty application is not a migration (there is no original file), so no backup is made. The samples stay version 1, which also keeps version 1 loading under test.
-7. **Evidence.** The retained `sample-data/campusplan-p2.json` is never modified. Tests copy it into a JUnit temporary folder and migrate the copy (AC-16.1 to AC-16.5).
+7. **Evidence.** The retained `sample-data/campusplan-p2.json` is never modified. The migration tests and the closure acceptance tests copy it into a JUnit temporary folder and work on the copy (AC-16.1 to AC-16.5, AC-16.7, AC-16.9 and AC-16.13, and AC-15).
 
 The version 3 file adds:
 
@@ -242,9 +242,9 @@ Only the new fields are shown. Every other field is unchanged from version 2. Th
 
 | | |
 |---|---|
-| **Status** | Proposed (P3, CR-01). To be added to `design.md` section 4 when CR-01 is merged. |
+| **Status** | Accepted (P3, CR-01). Also recorded in `design.md` section 4. |
 | **Context** | CR-01 needs closures that block new bookings and acceptances, a NEEDS_REPLAN flag that clears as soon as the last overlapping closure is removed, undo for closure changes (FR-08), and loading of P2 files with a backup. Booked events must keep their room, status and responses. |
 | **Alternatives** | 1. Store NEEDS_REPLAN on the event when a closure is added. This is simple to display, but every closure add, remove, undo and redo must find and update the right events, and a missed case leaves a wrong flag saved in the file. 2. Add a NEEDS_REPLAN event status. The brief requires the status to stay SCHEDULED, and every status check in FR-05 to FR-08 would change. 3. Store each closure as its own record with an ID. This allows removal by ID, but adds an ID sequence, and a room's closures would be spread over many records. 4. Store one closure record per room, and work out the flag from the current closures whenever it is shown (chosen). |
 | **Decision** | `RoomClosures(roomId, intervals)` is saved per room through a `ClosureRepository`, like availability per student, but overlapping intervals are not merged, so each closure can be removed on its own. A closure is identified by its room and exact interval, so a duplicate is simply the same values twice. NEEDS_REPLAN is calculated by `SchedulingService` from the SCHEDULED events and the current closures, and is never saved. Closures are applied by a new `RoomOpenRule` in the existing room rule list (Strategy), and by one check in `recordResponse`. The data file moves to version 3, with closures and an empty per-event history, and an older file is backed up before its first version 3 save. |
-| **Consequences** | The flag can never be out of date, including after undo, redo and restart, because nothing about it is stored. Adding or removing a closure changes one record, so the existing `SaveRecordCommand` undoes it. Suggestions and confirmations respect closures without changes to the ranking code. Showing the flag means checking each scheduled event against its room's closures, which is quick at the brief's sizes (100 events). Removing a closure needs the exact values it was added with, which `List room closures` shows. |
-| **Validation evidence** | Planned: `RoomClosuresTest`, `RoomOpenRuleTest`, `ClosureServiceTest`, `SchedulingServiceTest` (flag, acceptance blocked), `JsonDataStoreTest` (version 3 round trip, migration and backup), `SampleDataTest` (retained P2 file), and `CampusPlanCliClosureAcceptanceTest`, covering AC-14 to AC-16. |
+| **Consequences** | The flag can never be out of date, including after undo, redo and restart, because nothing about it is stored. Adding or removing a closure changes one record, so the existing `SaveRecordCommand` undoes it. Suggestions and confirmations respect closures without changes to the ranking code. Showing the flag means checking each scheduled event against its room's closures, which is quick at the brief's sizes (100 events). Removing a closure needs the exact values it was added with, which option 23 shows. Removing a room's last closure leaves an empty record for that room, as removing all of a student's availability does; an empty record does not count as data, so the sample data is still offered to an otherwise empty application. |
+| **Validation evidence** | 73 new tests: `RoomClosuresTest` (11), `RoomOpenRuleTest` (9), `SchedulingServiceClosureTest` (16), `ClosureServiceTest` (10), `JsonDataStoreTest` (4 new, including a failed closure save), `JsonDataStoreMigrationTest` (10, on a copy of the retained `sample-data/campusplan-p2.json`) and `CampusPlanCliClosureAcceptanceTest` (13). All 479 tests passed on `feat/CR-01` on 2026-12-07, with 98.6% line coverage in `domain` and 99.3% across the application packages. Turning off the backup, `RoomOpenRule`, the acceptance check or the empty-record rule makes the matching tests fail. A run of the application on a copy of the P2 file showed the closure, the flag in the event list and view, the version 3 save and the `.v2-backup` file. |
