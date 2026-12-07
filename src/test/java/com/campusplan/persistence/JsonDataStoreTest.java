@@ -7,8 +7,10 @@
 package com.campusplan.persistence;
 
 import com.campusplan.application.AvailabilityService;
+import com.campusplan.application.ClosureService;
 import com.campusplan.application.EventService;
 import com.campusplan.application.StudentService;
+import com.campusplan.application.command.CommandHistory;
 import com.campusplan.domain.AttendanceResponse;
 import com.campusplan.domain.Availability;
 import com.campusplan.domain.AvailabilityInterval;
@@ -189,6 +191,43 @@ class JsonDataStoreTest {
 
         assertEquals(List.of(r01, r02), reopened.closures().findAll());
         assertFalse(reopened.isEmpty());
+    }
+
+    @Test
+    @DisplayName("Given a room whose only closure was removed, when the store is checked and reopened, then it counts as empty and seed data can still be loaded")
+    void removedClosuresDoNotCountAsData() {
+        JsonDataStore store = JsonDataStore.open(file(), CATALOGUE);
+        ClosureService closures = new ClosureService(store.closures(), store.rooms(), store.events(), new CommandHistory());
+        closures.add("R01", DAY, LocalTime.of(14, 0), LocalTime.of(16, 0));
+        assertFalse(store.isEmpty());
+
+        closures.remove("R01", DAY, LocalTime.of(14, 0), LocalTime.of(16, 0));
+
+        assertTrue(store.isEmpty());
+        JsonDataStore reopened = JsonDataStore.open(file(), CATALOGUE);
+        assertTrue(reopened.isEmpty());
+        reopened.loadSeed(json("""
+                {"formatVersion":1,"rooms":[],"availability":[],"events":[],
+                 "students":[{"id":"S001","name":"Ada","email":"ada@example.com"}]}"""));
+        assertEquals(1, reopened.students().findAll().size());
+    }
+
+    @Test
+    @DisplayName("UC-14 4a: Given a save that fails, when a closure is added, then an error is raised, the closure is not added and the file is unchanged")
+    void failedClosureSaveChangesNothing() throws IOException {
+        JsonDataStore store = JsonDataStore.open(file(), CATALOGUE);
+        new StudentService(store.students()).create("Ada", "ada@example.com");
+        byte[] saved = Files.readAllBytes(file());
+        CommandHistory history = new CommandHistory();
+        ClosureService closures = new ClosureService(store.closures(), store.rooms(), store.events(), history);
+        // A directory where the temporary file should go makes the next write fail.
+        Files.createDirectory(dir.resolve("campusplan.json.tmp"));
+
+        assertThrows(StorageException.class, () -> closures.add("R01", DAY, LocalTime.of(14, 0), LocalTime.of(16, 0)));
+
+        assertEquals(List.of(), store.closures().findAll());
+        assertFalse(history.canUndo());
+        assertArrayEquals(saved, Files.readAllBytes(file()));
     }
 
     @Test

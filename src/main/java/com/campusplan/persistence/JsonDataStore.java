@@ -155,12 +155,14 @@ public class JsonDataStore {
     }
 
     /**
-     * Whether there are no students, availability, closures, or events. Rooms do not count.
+     * Whether there are no students, availability, closures, or events. Rooms do not count, and neither does
+     * a room whose closures have all been removed.
      *
      * @return true if the application has no data of its own yet
      */
     public boolean isEmpty() {
-        return students.isEmpty() && availability.isEmpty() && closures.isEmpty() && events.isEmpty();
+        return students.isEmpty() && availability.isEmpty() && events.isEmpty()
+                && closures.values().stream().allMatch(c -> c.intervals().isEmpty());
     }
 
     /**

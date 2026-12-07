@@ -20,6 +20,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Stream;
 
@@ -175,6 +176,20 @@ class JsonDataStoreMigrationTest {
         assertTrue(e.getMessage().contains("Could not back up"), e.getMessage());
         assertEquals(List.of(), store.closures().findAll());
         assertFalse(Files.exists(file()));
+        assertEquals(List.of(), backups());
+    }
+
+    @Test
+    @DisplayName("AC-16.9: Given a copy of the P2 file cut off halfway, when the store is opened, then it is reported as corrupt naming the file, and the file is unchanged with no backup")
+    void damagedP2FileIsRefusedUnchanged() throws IOException {
+        byte[] whole = Files.readAllBytes(P2_FILE);
+        Files.write(file(), Arrays.copyOf(whole, whole.length / 2));
+        byte[] before = Files.readAllBytes(file());
+
+        StorageException e = assertThrows(StorageException.class, () -> JsonDataStore.open(file(), List.of()));
+
+        assertTrue(e.getMessage().contains("campusplan.json is corrupt"), e.getMessage());
+        assertArrayEquals(before, Files.readAllBytes(file()));
         assertEquals(List.of(), backups());
     }
 

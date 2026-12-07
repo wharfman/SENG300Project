@@ -235,6 +235,19 @@ class CampusPlanCliClosureAcceptanceTest {
     }
 
     @Test
+    @DisplayName("AC-15.13: Given R01 closed over E001, when E001's roster is exported, then S001 and S002 are still ACCEPTED in the CSV")
+    void rosterOfFlaggedEventKeepsResponses() throws IOException {
+        Path csv = dir.resolve("roster.csv");
+
+        String output = session(input(CLOSE_R01, List.of("18", "E001", csv.toString())));
+
+        assertTrue(output.contains("Event roster exported successfully."), output);
+        List<String> rows = Files.readAllLines(csv, StandardCharsets.UTF_8);
+        assertTrue(rows.stream().anyMatch(r -> r.startsWith("S001,") && r.endsWith(",ACCEPTED")), rows.toString());
+        assertTrue(rows.stream().anyMatch(r -> r.startsWith("S002,") && r.endsWith(",ACCEPTED")), rows.toString());
+    }
+
+    @Test
     @DisplayName("AC-15.7: Given E001 flagged, when it is cancelled, then it is CANCELLED and not flagged")
     void cancellingClearsFlag() {
         String output = session(input(CLOSE_R01, List.of("16", "E001", "YES", "13", "", "")));
