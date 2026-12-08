@@ -8,7 +8,7 @@ The full design is in `design.md` (section 3 for the patterns, ADR-003 and ADR-0
 
 ### 1.1 Problem
 
-FR-04 has to try every room and every 30-minute start in the event's window, reject candidates that break a rule, and explain each rejection in words, for example "room holds 5, event invites 6" or "S006 Mateo Silvan: not available 13:00-15:00". The brief also says room failures are counted before attendance failures in the no-result message. FR-06 then needs the same availability and conflict checks to decide whether an invitee may ACCEPT. In P3, CR-01 adds room closures as another reason a room can't be used.
+FR-04 has to try every room and every 30-minute start in the event's window, reject candidates that break a rule, and explain each rejection in words, for example "room holds 5, event invites 6" or "S006 Mateo Silvan: not available 13:00-15:00". The brief also says room failures are counted before attendance failures in the no-result message. FR-06 then needs the same availability and conflict checks to decide whether an invitee may ACCEPT. In P3, CR-01 added room closures as another reason a room can't be used.
 
 If all of these checks were written inline in `suggest`, the ranking loop, the counting rule and the explanation text would all be mixed together. FR-06 would have to copy the checks, and every new rule would mean editing the most complicated method in the project.
 
@@ -17,8 +17,8 @@ If all of these checks were written inline in `suggest`, the ranking loop, the c
 ```mermaid
 classDiagram
     class SchedulingService {
-        -ROOM_RULES List~RoomRule~
-        -INVITEE_RULES List~InviteeRule~
+        -ROOM_RULES$ List~RoomRule~
+        -INVITEE_RULES$ List~InviteeRule~
         +suggest(eventId) SuggestionResult
         +confirm(eventId, Suggestion) Event
         +recordResponse(eventId, studentId, response) Event
@@ -36,8 +36,10 @@ classDiagram
         <<record>>
         +events List~Event~
         +availability Map~String, Availability~
+        +closures Map~String, RoomClosures~
         +availabilityOf(studentId) Availability
         +scheduledOverlapping(slot) List~Event~
+        +closuresOverlapping(roomId, slot) List~AvailabilityInterval~
     }
     class Suggestion {
         <<record>>
@@ -52,10 +54,11 @@ classDiagram
         +rejectedForRoom int
         +rejectedForAttendance int
     }
-    SchedulingService o-- RoomRule : 3, first failure rejects
+    SchedulingService o-- RoomRule : 4, first failure rejects
     SchedulingService o-- InviteeRule : 2, all must pass
     CapacityRule ..|> RoomRule
     FeatureRule ..|> RoomRule
+    RoomOpenRule ..|> RoomRule
     RoomFreeRule ..|> RoomRule
     AvailabilityRule ..|> InviteeRule
     NoConflictRule ..|> InviteeRule
@@ -69,9 +72,9 @@ classDiagram
 | Role | Class (package `com.campusplan.application.scheduling`) |
 |---|---|
 | Strategy interfaces | `RoomRule`, `InviteeRule` |
-| Concrete strategies | `CapacityRule`, `FeatureRule`, `RoomFreeRule` (room rules); `AvailabilityRule`, `NoConflictRule` (invitee rules) |
+| Concrete strategies | `CapacityRule`, `FeatureRule`, `RoomOpenRule` (CR-01), `RoomFreeRule` (room rules); `AvailabilityRule`, `NoConflictRule` (invitee rules) |
 | Context | `SchedulingService`, which holds the two ordered rule lists |
-| Shared input | `Schedule`, a read-only snapshot of the existing events and availability |
+| Shared input | `Schedule`, a read-only snapshot of the existing events, availability and room closures |
 
 Each rule returns `Optional.empty()` when it passes, or the reason it fails. For example:
 
@@ -97,7 +100,7 @@ sequenceDiagram
     participant R as Room rules (in order)
     participant I as Invitee rules
     CLI->>S: suggest("E001")
-    S->>S: take a Schedule snapshot of the events and availability
+    S->>S: take a Schedule snapshot of the events, availability and closures
     loop every 30-minute start in the window, then every room
         S->>R: check(event, room, slot, schedule)
         R-->>S: first failure reason, or none
@@ -119,17 +122,18 @@ sequenceDiagram
     S-->>CLI: SuggestionResult (top 5, rejected for room, rejected for attendance)
 ```
 
-- The room rules run in the order capacity, features, room free, and the first failure decides the rejection. This makes the brief's "room failures first" counting rule a property of the list order.
+- The room rules run in the order capacity, features, room open, room free, and the first failure decides the rejection. This makes the brief's "room failures first" counting rule a property of the list order.
 - An invitee who fails both invitee rules gets both reasons, joined by `; `.
 - `confirm` (FR-05) runs the same rules again on the chosen suggestion before saving, so a stale suggestion is rejected with the rule's reason.
 - `recordResponse` and `eligibleCount` (FR-06) reuse the invitee rules, with the event itself left out of the snapshot so it doesn't conflict with itself.
+- CR-01 needed one new class, `RoomOpenRule`, which fails with `room closed 14:00-16:00` when the room has a closure overlapping the candidate time. Suggestions, confirmations and the rejection counts respect closures with no other change. `recordResponse` checks the event's own room separately, because the invitee rules don't see the room.
 
 ### 1.4 Why Strategy, and what it costs
 
 | | |
 |---|---|
-| **Benefits** | Each rule is a few lines and is unit-tested on its own, including its boundaries. The explanation text comes straight from the rule that failed, so it can't drift from the check. FR-05 and FR-06 reuse the rules instead of copying them. CR-01 (P3) can add a `ClosureRule` to the room rule list without changing the ranking code. |
-| **Costs** | Five small classes and two interfaces instead of one method, and one more step to follow when reading `suggest`. The rules must not depend on each other, because the order only decides which reason is reported first. |
+| **Benefits** | Each rule is a few lines and is unit-tested on its own, including its boundaries. The explanation text comes straight from the rule that failed, so it can't drift from the check. FR-05 and FR-06 reuse the rules instead of copying them. CR-01 (P3) added `RoomOpenRule` to the room rule list without changing the ranking code. |
+| **Costs** | Six small classes and two interfaces instead of one method, and one more step to follow when reading `suggest`. The rules must not depend on each other, because the order only decides which reason is reported first. |
 | **Simpler alternative considered** | One `suggest` method with an `if` per rule. It is shorter for a fixed set of rules, but each new rule edits the most complex method, the reasons are built in several places, and FR-06 would need its own copy of the availability and conflict checks. |
 
 ### 1.5 Tests
@@ -139,6 +143,7 @@ sequenceDiagram
 | `CapacityRuleTest`, `FeatureRuleTest`, `RoomFreeRuleTest`, `AvailabilityRuleTest`, `NoConflictRuleTest` | Each rule on its own, with boundaries: capacity equal to the invitee count passes and one short fails; adjacent bookings (13:00-14:00 next to 14:00-15:00) pass and four kinds of overlap fail; PENDING and DECLINED responses never conflict |
 | `SchedulingServiceTest` | The brief's section 3 acceptance table, tie-break order, the same result in 10 repeated searches, opening-hour boundaries, the no-result counts, and FR-06 response validation |
 | `SchedulingServiceConfirmTest` | A suggestion that became stale (room booked since, too few eligible since) is rejected by the same rules and nothing is saved |
+| `RoomOpenRuleTest`, `SchedulingServiceClosureTest` | CR-01: overlapping closures reject a room and touching ones don't; closed candidates count as room rejections; a suggestion made before a closure is rejected on confirm |
 | `SchedulingPerformanceTest` | Brief NFR-03: with 20 invitees, 20 rooms, 7 days and 100 existing events, suggestions finish within 2 seconds |
 | `CampusPlanCliSuggestionAcceptanceTest` | The explanation the organizer sees in the CLI |
 
@@ -188,6 +193,9 @@ classDiagram
     class EventRepository {
         <<interface>>
     }
+    class ClosureRepository {
+        <<interface>>
+    }
     SaveRecordCommand ..|> Command
     CommandHistory "1" o-- "0..*" Command : undo and redo stacks
     CampusPlanCli --> CommandHistory : undo() / redo()
@@ -195,9 +203,11 @@ classDiagram
     AvailabilityService --> CommandHistory : run(command)
     EventService --> CommandHistory : run(command)
     SchedulingService --> CommandHistory : run(command)
+    ClosureService --> CommandHistory : run(command)
     SaveRecordCommand ..> StudentRepository : save / delete
     SaveRecordCommand ..> AvailabilityRepository : save / delete
     SaveRecordCommand ..> EventRepository : save / delete
+    SaveRecordCommand ..> ClosureRepository : save / delete
 ```
 
 | Role | Class |
@@ -205,7 +215,7 @@ classDiagram
 | Command interface | `application.command.Command` (`execute`, `undo`, `describe`) |
 | Concrete command | `application.command.SaveRecordCommand`, which keeps the immutable record before and after the change |
 | Invoker | `application.command.CommandHistory`, which keeps the undo and redo stacks |
-| Clients | `StudentService`, `AvailabilityService`, `EventService` and `SchedulingService`, which build a command once the rules pass |
+| Clients | `StudentService`, `AvailabilityService`, `EventService`, `SchedulingService` and `ClosureService` (CR-01), which build a command once the rules pass |
 | Receivers | The repositories, reached through the `save` and `delete` method references the command holds |
 | Caller of undo and redo | `CampusPlanCli`, menu options 19 and 20 |
 
@@ -237,7 +247,7 @@ sequenceDiagram
     participant H as CommandHistory
     participant Repo as EventRepository
     CLI->>S: confirm("E001", suggestion)
-    S->>S: check the rules again, build the SCHEDULED event
+    S->>S: build the SCHEDULED event, check the rules again
     S->>C: replace("Schedule event E001 ...", draft, scheduled, events::save)
     S->>H: run(command)
     H->>C: execute()
@@ -257,6 +267,7 @@ sequenceDiagram
 - The room and time are stored on the event record, so undoing a confirmation restores DRAFT and frees the room with one command.
 - Undo and redo save through the normal repositories, so the data file always holds the restored state, and a failed save during undo is reported like any other storage error and the command stays where it was.
 - Reading, listing and exporting a roster never go through the history.
+- CR-01 closures needed no new command class. A room's closures are one record, so adding or removing a closure is one `SaveRecordCommand`, and undoing it changes the NEEDS_REPLAN flag straight away, because the flag is worked out from the current closures.
 
 ### 2.4 Why Command, and what it costs
 
@@ -275,8 +286,9 @@ sequenceDiagram
 | `UndoRedoIntegrationTest` | Every student, availability and event change undone and redone over a real data file; 20 mixed changes undone back to empty and redone; the restored state reloaded after a restart |
 | `ScheduleUndoTest` | Undoing a confirmation restores DRAFT and frees the room; undoing a cancellation; undoing and redoing attendance responses |
 | `CampusPlanCliUndoAcceptanceTest` | Options 19 and 20 through the CLI, with exports and rejected input left out of the history |
+| `ClosureServiceTest`, `CampusPlanCliClosureAcceptanceTest` | CR-01: adding and removing a closure undone and redone, with the NEEDS_REPLAN flag following |
 
 ## 3. Supporting patterns (not counted)
 
-- **Repository.** `StudentRepository`, `RoomRepository`, `AvailabilityRepository` and `EventRepository` hide storage from the services. There are in-memory versions for tests and `JsonDataStore` for the real file. The brief requires this, so we don't count it as one of our two patterns.
+- **Repository.** `StudentRepository`, `RoomRepository`, `AvailabilityRepository`, `EventRepository` and `ClosureRepository` hide storage from the services. There are in-memory versions for tests and `JsonDataStore` for the real file. The brief requires this, so we don't count it as one of our two patterns.
 - **Immutable value objects.** Every domain record (`Student`, `Room`, `Event`, `AvailabilityInterval` and so on) is a Java record that checks its own rules in its constructor. This is what makes the Command snapshots safe to keep.

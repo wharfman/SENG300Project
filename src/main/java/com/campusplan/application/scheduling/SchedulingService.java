@@ -3,7 +3,9 @@
  *
  * Application-layer service that generates and ranks scheduling suggestions for a
  * draft event, applying the room and invitee rules to every candidate, confirms a
- * chosen suggestion after checking it again, and cancels scheduled events.
+ * chosen suggestion after checking it again, cancels scheduled events, records
+ * attendance responses, refusing acceptance in a closed room, and finds the scheduled
+ * events that need a new plan because of a closure.
  */
 package com.campusplan.application.scheduling;
 
@@ -16,9 +18,12 @@ import com.campusplan.domain.Event;
 import com.campusplan.domain.EventDetails;
 import com.campusplan.domain.EventStatus;
 import com.campusplan.domain.Room;
+import com.campusplan.domain.RoomClosures;
 import com.campusplan.domain.ValidationException;
 import com.campusplan.persistence.AvailabilityRepository;
+import com.campusplan.persistence.ClosureRepository;
 import com.campusplan.persistence.EventRepository;
+import com.campusplan.persistence.InMemoryClosureRepository;
 import com.campusplan.persistence.RoomRepository;
 
 import java.time.LocalDate;
@@ -42,6 +47,10 @@ import java.util.stream.Collectors;
  * candidate for its room. Otherwise each invitee is checked against every invitee rule, and
  * the candidate is rejected for attendance if fewer than the minimum are eligible.
  *
+ * <p>A SCHEDULED event whose room is closed at any minute of its time needs a replan (CR-01). The
+ * NEEDS_REPLAN flag is worked out from the current closures each time it is asked for and is never
+ * stored, so it clears as soon as the last overlapping closure is removed or the event is cancelled.
+ *
  * <p>Scheduling and cancelling go through a {@link CommandHistory}, so they can be undone and
  * redone (FR-08). The room reservation is part of the event record, so it is restored with it.
  */
@@ -52,7 +61,7 @@ public class SchedulingService {
 
     /** Room rules, applied in order; the first failure is the candidate's rejection. */
     private static final List<RoomRule> ROOM_RULES =
-            List.of(new CapacityRule(), new FeatureRule(), new RoomFreeRule());
+            List.of(new CapacityRule(), new FeatureRule(), new RoomOpenRule(), new RoomFreeRule());
 
     /** Invitee rules; an invitee is eligible only if every rule passes. */
     private static final List<InviteeRule> INVITEE_RULES =
@@ -67,18 +76,21 @@ public class SchedulingService {
     /** Where availability is stored. */
     private final AvailabilityRepository availability;
 
+    /** Where room closures are stored. */
+    private final ClosureRepository closures;
+
     /** Runs every change so it can be undone and redone. */
     private final CommandHistory history;
 
     /**
-     * Creates a service over the given storage.
+     * Creates a service over the given storage, with no room closures.
      *
      * @param events       event storage
      * @param rooms        the room catalogue
      * @param availability availability storage
      */
     public SchedulingService(EventRepository events, RoomRepository rooms, AvailabilityRepository availability) {
-        this(events, rooms, availability, new CommandHistory());
+        this(events, rooms, availability, new InMemoryClosureRepository(), new CommandHistory());
     }
 
     /**
@@ -87,13 +99,15 @@ public class SchedulingService {
      * @param events       event storage
      * @param rooms        the room catalogue
      * @param availability availability storage
+     * @param closures     room closure storage
      * @param history      undo and redo history shared by every service in the session
      */
     public SchedulingService(EventRepository events, RoomRepository rooms, AvailabilityRepository availability,
-                             CommandHistory history) {
+                             ClosureRepository closures, CommandHistory history) {
         this.events = events;
         this.rooms = rooms;
         this.availability = availability;
+        this.closures = closures;
         this.history = history;
     }
 
@@ -205,7 +219,8 @@ public class SchedulingService {
 
     /**
      * Records an invitee's attendance response for a scheduled event.
-     * Acceptance requires full availability and no overlapping accepted events.
+     * Acceptance requires the event's room to be open for its whole time (CR-01), full availability,
+     * and no overlapping accepted events. Other responses are allowed even while the room is closed.
      * The change goes through the history, so it can be undone; recording the response the
      * invitee already has changes nothing and is not recorded.
      *
@@ -224,6 +239,12 @@ public class SchedulingService {
 
         if (response == AttendanceResponse.ACCEPTED) {
             Schedule schedule = snapshotExcluding(event.id());
+
+            List<AvailabilityInterval> closed = schedule.closuresOverlapping(event.roomId(), event.slot());
+            if (!closed.isEmpty()) {
+                throw new ValidationException("Cannot accept event " + event.id() + ": " + event.roomId()
+                        + " is closed " + RoomOpenRule.times(closed) + " on " + event.slot().date() + ".");
+            }
 
             for (InviteeRule rule : INVITEE_RULES) {
                 Optional<String> problem = rule.check(
@@ -271,6 +292,46 @@ public class SchedulingService {
     }
 
     /**
+     * The closures that make a scheduled event need a replan: those of its room that overlap its time.
+     *
+     * @param eventId ID of the event, ignoring surrounding whitespace
+     * @return the overlapping closures, sorted; empty if the event is not SCHEDULED or its room is open
+     * @throws ValidationException if no event has the ID
+     */
+    public List<AvailabilityInterval> closuresAffecting(String eventId) {
+        Event event = find(eventId);
+        if (event.status() != EventStatus.SCHEDULED) {
+            return List.of();
+        }
+        return snapshot().closuresOverlapping(event.roomId(), event.slot());
+    }
+
+    /**
+     * Whether a scheduled event is flagged NEEDS_REPLAN because its room is closed during its time.
+     * The status stays SCHEDULED, and the event keeps its room and its invitees' commitments.
+     *
+     * @param eventId ID of the event, ignoring surrounding whitespace
+     * @return true if at least one closure overlaps the event's room and time
+     * @throws ValidationException if no event has the ID
+     */
+    public boolean needsReplan(String eventId) {
+        return !closuresAffecting(eventId).isEmpty();
+    }
+
+    /**
+     * Every scheduled event flagged NEEDS_REPLAN under the current closures.
+     *
+     * @return the flagged events, in stored order
+     */
+    public List<Event> flaggedEvents() {
+        Schedule schedule = snapshot();
+        return schedule.events().stream()
+                .filter(e -> e.status() == EventStatus.SCHEDULED
+                        && !schedule.closuresOverlapping(e.roomId(), e.slot()).isEmpty())
+                .toList();
+    }
+
+    /**
      * Looks up an event, ignoring surrounding whitespace in the ID.
      *
      * @param eventId the event ID as entered
@@ -284,13 +345,14 @@ public class SchedulingService {
     }
 
     /**
-     * Takes a read-only snapshot of the current events and availability for the rules to check.
+     * Takes a read-only snapshot of the current events, availability and closures for the rules to check.
      *
      * @return the snapshot
      */
     private Schedule snapshot() {
-        return new Schedule(events.findAll(), availability.findAll().stream()
-                .collect(Collectors.toMap(Availability::studentId, Function.identity())));
+        return new Schedule(events.findAll(),
+                availability.findAll().stream().collect(Collectors.toMap(Availability::studentId, Function.identity())),
+                closures.findAll().stream().collect(Collectors.toMap(RoomClosures::roomId, Function.identity())));
     }
 
     /**
@@ -307,7 +369,7 @@ public class SchedulingService {
                 current.events().stream()
                         .filter(event -> !event.id().equals(eventId))
                         .toList(),
-                current.availability());
+                current.availability(), current.closures());
     }
 
     /**

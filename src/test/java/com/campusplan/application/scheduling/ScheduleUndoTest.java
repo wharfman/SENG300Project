@@ -14,6 +14,7 @@ import com.campusplan.domain.EventStatus;
 import com.campusplan.domain.Room;
 import com.campusplan.domain.ValidationException;
 import com.campusplan.persistence.InMemoryAvailabilityRepository;
+import com.campusplan.persistence.InMemoryClosureRepository;
 import com.campusplan.persistence.InMemoryEventRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -51,7 +52,7 @@ class ScheduleUndoTest {
 
     /** Service under test, over one room that seats six. */
     private final SchedulingService service = new SchedulingService(events,
-            () -> List.of(new Room("R01", "Lab", 6, Set.of())), availability, history);
+            () -> List.of(new Room("R01", "Lab", 6, Set.of())), availability, new InMemoryClosureRepository(), history);
 
     /**
      * Stores drafts E001 (S001, S002) and E002 (S003, S004), each 60 minutes on the same day

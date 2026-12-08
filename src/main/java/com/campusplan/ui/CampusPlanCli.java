@@ -7,6 +7,7 @@
 package com.campusplan.ui;
 
 import com.campusplan.application.AvailabilityService;
+import com.campusplan.application.ClosureService;
 import com.campusplan.application.EventService;
 import com.campusplan.application.RoomService;
 import com.campusplan.application.RosterExportService;
@@ -22,6 +23,7 @@ import com.campusplan.domain.Event;
 import com.campusplan.domain.EventDetails;
 import com.campusplan.domain.EventStatus;
 import com.campusplan.domain.Room;
+import com.campusplan.domain.RoomClosures;
 import com.campusplan.domain.RoomFeature;
 import com.campusplan.domain.Student;
 import com.campusplan.domain.ValidationException;
@@ -81,6 +83,9 @@ public class CampusPlanCli {
              18. Export event roster
              19. Undo last change
              20. Redo last undone change
+             21. Add room closure
+             22. Remove room closure
+             23. List room closures
               0. Quit""";
 
     /** Student workflows. */
@@ -95,6 +100,8 @@ public class CampusPlanCli {
     private final RosterExportService rosterExporter;
     /** Scheduling suggestions. */
     private final SchedulingService scheduling;
+    /** Room closure workflows. */
+    private final ClosureService closures;
     /** Offers sample data when the application starts empty. */
     private final SeedLoader seed;
     /** Every change made through the services, for undo and redo. */
@@ -112,20 +119,22 @@ public class CampusPlanCli {
      * @param availability availability workflows
      * @param events       draft event workflows
      * @param scheduling   scheduling suggestions
+     * @param closures     room closure workflows
      * @param seed         seed data offered at startup; {@link SeedLoader#NONE} to never offer it
      * @param history      the undo and redo history the services record their changes in
      * @param in           operator input
      * @param out          destination for prompts and results
      */
     public CampusPlanCli(StudentService students, RoomService rooms, AvailabilityService availability,
-                         EventService events, SchedulingService scheduling, SeedLoader seed,
-                         CommandHistory history, BufferedReader in, PrintStream out) {
+                         EventService events, SchedulingService scheduling, ClosureService closures,
+                         SeedLoader seed, CommandHistory history, BufferedReader in, PrintStream out) {
         this.students = students;
         this.rooms = rooms;
         this.availability = availability;
         this.events = events;
         this.rosterExporter = new RosterExportService(events, students);
         this.scheduling = scheduling;
+        this.closures = closures;
         this.seed = seed;
         this.history = history;
         this.in = in;
@@ -164,6 +173,9 @@ public class CampusPlanCli {
                     case "18" -> exportRoster();
                     case "19" -> out.println("Undone: " + history.undo());
                     case "20" -> out.println("Redone: " + history.redo());
+                    case "21" -> addClosure();
+                    case "22" -> removeClosure();
+                    case "23" -> listClosures();
                     default -> out.println("Unknown option: " + choice);
                 }
             } catch (ValidationException | StorageException e) {
@@ -335,6 +347,12 @@ public class CampusPlanCli {
         out.println("Status:             " + event.status());
         if (event.status() == EventStatus.SCHEDULED) {
             out.println("Room and time:      " + formatBooking(event));
+            List<AvailabilityInterval> closed = scheduling.closuresAffecting(event.id());
+            if (!closed.isEmpty()) {
+                out.println("Needs replan:       " + event.roomId() + " is closed "
+                        + closed.stream().map(c -> c.start() + "-" + c.end()).collect(Collectors.joining(", "))
+                        + " on " + event.slot().date() + ".");
+            }
         }
         out.println("Date window:        " + d.firstDay() + " to " + d.lastDay() + " (" + d.windowDays() + " days)");
         out.println("Duration:           " + d.durationMinutes() + " minutes");
@@ -395,6 +413,70 @@ public class CampusPlanCli {
         }
 
         all.forEach(e -> out.println(format(e) + "  (" + e.details().inviteeIds().size() + " invitees)"));
+    }
+
+    /** Prompts for a room and a time, closes the room, and lists the scheduled events that now need a replan. */
+    private void addClosure() {
+        Room room = closures.room(promptOrEmpty("Room ID"));
+        AvailabilityInterval closure = closures.add(room.id(), parseDate(promptOrEmpty("Date (YYYY-MM-DD)")),
+                parseTime(promptOrEmpty("Start time (HH:MM)")), parseTime(promptOrEmpty("End time (HH:MM)")));
+        out.println("Closed " + room.id() + " " + room.name() + " on " + describe(closure) + ".");
+        List<Event> affected = closures.affectedEvents(room.id(), closure);
+        if (affected.isEmpty()) {
+            out.println("No scheduled events are affected.");
+        }
+        affected.forEach(e -> out.println("Needs replan: " + formatAffected(e)));
+    }
+
+    /**
+     * Prompts for a room and the exact time of one of its closures, removes it, and lists the events
+     * that no longer need a replan. Events still covered by another closure stay flagged.
+     */
+    private void removeClosure() {
+        Room room = closures.room(promptOrEmpty("Room ID"));
+        AvailabilityInterval closure = closures.remove(room.id(), parseDate(promptOrEmpty("Date (YYYY-MM-DD)")),
+                parseTime(promptOrEmpty("Start time (HH:MM)")), parseTime(promptOrEmpty("End time (HH:MM)")));
+        out.println("Reopened " + room.id() + " " + room.name() + " on " + describe(closure) + ".");
+        closures.affectedEvents(room.id(), closure).stream()
+                .filter(e -> !scheduling.needsReplan(e.id()))
+                .forEach(e -> out.println("No longer needs replan: " + formatAffected(e)));
+    }
+
+    /** Lists every closure by room, date and time, each with the scheduled events it affects. */
+    private void listClosures() {
+        List<RoomClosures> all = closures.list();
+        if (all.isEmpty()) {
+            out.println("No room closures.");
+            return;
+        }
+        Map<String, Room> byId = roomsById();
+        for (RoomClosures room : all) {
+            for (AvailabilityInterval closure : room.intervals()) {
+                out.println(room.roomId() + " " + byId.get(room.roomId()).name() + "  " + describe(closure));
+                closures.affectedEvents(room.roomId(), closure)
+                        .forEach(e -> out.println("  Needs replan: " + formatAffected(e)));
+            }
+        }
+    }
+
+    /**
+     * Formats a closure as {@code 2026-11-02 14:00-16:00}.
+     *
+     * @param closure the closure
+     * @return the display text
+     */
+    private static String describe(AvailabilityInterval closure) {
+        return closure.date() + " " + closure.start() + "-" + closure.end();
+    }
+
+    /**
+     * Formats an event affected by a closure as {@code E001 Capstone project meeting (R01, 2026-11-02 13:00-15:00)}.
+     *
+     * @param e a SCHEDULED event
+     * @return the display text
+     */
+    private static String formatAffected(Event e) {
+        return e.id() + " " + e.details().title() + " (" + e.roomId() + ", " + describe(e.slot()) + ")";
     }
 
     /** Prompts for an event ID and exports its roster to a CSV file. */
@@ -697,13 +779,15 @@ public class CampusPlanCli {
     }
 
     /**
-     * Formats an event as {@code ID  STATUS  first to last  Title}.
+     * Formats an event as {@code ID  STATUS  first to last  Title}. A scheduled event whose room is closed
+     * during its time shows {@code SCHEDULED NEEDS_REPLAN}.
      *
      * @param e the event
      * @return the one-line summary
      */
-    private static String format(Event e) {
-        return e.id() + "  " + e.status() + "  " + e.details().firstDay() + " to " + e.details().lastDay()
+    private String format(Event e) {
+        String status = scheduling.needsReplan(e.id()) ? e.status() + " NEEDS_REPLAN" : e.status().toString();
+        return e.id() + "  " + status + "  " + e.details().firstDay() + " to " + e.details().lastDay()
                 + "  " + e.details().title();
     }
 

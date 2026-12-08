@@ -7,8 +7,10 @@
 package com.campusplan.persistence;
 
 import com.campusplan.application.AvailabilityService;
+import com.campusplan.application.ClosureService;
 import com.campusplan.application.EventService;
 import com.campusplan.application.StudentService;
+import com.campusplan.application.command.CommandHistory;
 import com.campusplan.domain.AttendanceResponse;
 import com.campusplan.domain.Availability;
 import com.campusplan.domain.AvailabilityInterval;
@@ -16,6 +18,7 @@ import com.campusplan.domain.Event;
 import com.campusplan.domain.EventDetails;
 import com.campusplan.domain.EventStatus;
 import com.campusplan.domain.Room;
+import com.campusplan.domain.RoomClosures;
 import com.campusplan.domain.RoomFeature;
 import com.campusplan.domain.Student;
 import com.campusplan.domain.ValidationException;
@@ -103,7 +106,7 @@ class JsonDataStoreTest {
     }
 
     @Test
-    @DisplayName("Given a scheduled event and a draft, when the store is reopened, then the room and time come back and the file is version 2 with no room or time for the draft")
+    @DisplayName("Given a scheduled event and a draft, when the store is reopened, then the room and time come back and the file is version 3 with no room or time for the draft")
     void roundTripsScheduledEvent() throws IOException {
         JsonDataStore store = JsonDataStore.open(file(), CATALOGUE);
         StudentService students = new StudentService(store.students());
@@ -121,12 +124,12 @@ class JsonDataStoreTest {
 
         assertEquals(List.of(scheduled, draft), reopened.events().findAll());
         String text = Files.readString(file(), StandardCharsets.UTF_8);
-        assertTrue(text.contains("\"formatVersion\" : 2"), text);
+        assertTrue(text.contains("\"formatVersion\" : 3"), text);
         assertEquals(1, text.split("\"roomId\"", -1).length - 1, "only the scheduled event has a room");
     }
 
     @Test
-    @DisplayName("Given a version 1 data file, when the store is opened and something is saved, then it loads unchanged and is written back as version 2")
+    @DisplayName("Given a version 1 data file, when the store is opened and something is saved, then it loads unchanged and is written back as version 3")
     void loadsVersionOneFile() throws IOException {
         writeFile("""
                 {"formatVersion":1,"rooms":[],
@@ -144,7 +147,7 @@ class JsonDataStoreTest {
 
         assertEquals(EventStatus.DRAFT, event.status());
         assertEquals(null, event.roomId());
-        assertTrue(Files.readString(file(), StandardCharsets.UTF_8).contains("\"formatVersion\" : 2"));
+        assertTrue(Files.readString(file(), StandardCharsets.UTF_8).contains("\"formatVersion\" : 3"));
         assertEquals(List.of(event), JsonDataStore.open(file(), List.of()).events().findAll());
     }
 
@@ -170,6 +173,84 @@ class JsonDataStoreTest {
 
         assertTrue(unknownRoom.getMessage().contains("Event E001 refers to unknown room R99."), unknownRoom.getMessage());
         assertTrue(noRoom.getMessage().contains("Scheduled event E001 needs a room and a time."), noRoom.getMessage());
+    }
+
+    @Test
+    @DisplayName("AC-14.13: Given overlapping closures in R01 and one in R02, when the store is reopened, then every closure is still there")
+    void roundTripsClosures() {
+        JsonDataStore store = JsonDataStore.open(file(), CATALOGUE);
+        RoomClosures r01 = RoomClosures.empty("R01")
+                .with(new AvailabilityInterval(DAY, LocalTime.of(14, 0), LocalTime.of(16, 0)))
+                .with(new AvailabilityInterval(DAY, LocalTime.of(15, 0), LocalTime.of(17, 0)));
+        RoomClosures r02 = RoomClosures.empty("R02")
+                .with(new AvailabilityInterval(DAY.plusDays(1), LocalTime.of(9, 0), LocalTime.of(10, 0)));
+        store.closures().save(r01);
+        store.closures().save(r02);
+
+        JsonDataStore reopened = JsonDataStore.open(file(), List.of());
+
+        assertEquals(List.of(r01, r02), reopened.closures().findAll());
+        assertFalse(reopened.isEmpty());
+    }
+
+    @Test
+    @DisplayName("Given a room whose only closure was removed, when the store is checked and reopened, then it counts as empty and seed data can still be loaded")
+    void removedClosuresDoNotCountAsData() {
+        JsonDataStore store = JsonDataStore.open(file(), CATALOGUE);
+        ClosureService closures = new ClosureService(store.closures(), store.rooms(), store.events(), new CommandHistory());
+        closures.add("R01", DAY, LocalTime.of(14, 0), LocalTime.of(16, 0));
+        assertFalse(store.isEmpty());
+
+        closures.remove("R01", DAY, LocalTime.of(14, 0), LocalTime.of(16, 0));
+
+        assertTrue(store.isEmpty());
+        JsonDataStore reopened = JsonDataStore.open(file(), CATALOGUE);
+        assertTrue(reopened.isEmpty());
+        reopened.loadSeed(json("""
+                {"formatVersion":1,"rooms":[],"availability":[],"events":[],
+                 "students":[{"id":"S001","name":"Ada","email":"ada@example.com"}]}"""));
+        assertEquals(1, reopened.students().findAll().size());
+    }
+
+    @Test
+    @DisplayName("UC-14 4a: Given a save that fails, when a closure is added, then an error is raised, the closure is not added and the file is unchanged")
+    void failedClosureSaveChangesNothing() throws IOException {
+        JsonDataStore store = JsonDataStore.open(file(), CATALOGUE);
+        new StudentService(store.students()).create("Ada", "ada@example.com");
+        byte[] saved = Files.readAllBytes(file());
+        CommandHistory history = new CommandHistory();
+        ClosureService closures = new ClosureService(store.closures(), store.rooms(), store.events(), history);
+        // A directory where the temporary file should go makes the next write fail.
+        Files.createDirectory(dir.resolve("campusplan.json.tmp"));
+
+        assertThrows(StorageException.class, () -> closures.add("R01", DAY, LocalTime.of(14, 0), LocalTime.of(16, 0)));
+
+        assertEquals(List.of(), store.closures().findAll());
+        assertFalse(history.canUndo());
+        assertArrayEquals(saved, Files.readAllBytes(file()));
+    }
+
+    @Test
+    @DisplayName("AC-16.10: Given a version 3 file with closures for an unknown room, the same closure twice, or two entries for one room, when the store is opened, then it is rejected as corrupt")
+    void rejectsBadClosures() throws IOException {
+        String file = """
+                {"formatVersion":3,"rooms":[{"id":"R01","name":"Lab","capacity":6,"features":[]}],
+                 "students":[],"availability":[],"events":[],"closures":[%s]}""";
+        String closure = "{\"date\":\"2026-11-02\",\"start\":\"14:00\",\"end\":\"16:00\"}";
+        String[] bad = {
+            "{\"roomId\":\"R99\",\"intervals\":[" + closure + "]}",
+            "{\"roomId\":\"R01\",\"intervals\":[" + closure + "," + closure + "]}",
+            "{\"roomId\":\"R01\",\"intervals\":[]},{\"roomId\":\"R01\",\"intervals\":[]}"};
+
+        for (String closures : bad) {
+            writeFile(file.formatted(closures));
+            byte[] original = Files.readAllBytes(file());
+
+            StorageException e = assertThrows(StorageException.class, () -> JsonDataStore.open(file(), CATALOGUE));
+
+            assertTrue(e.getMessage().contains("is corrupt"), e.getMessage());
+            assertArrayEquals(original, Files.readAllBytes(file()));
+        }
     }
 
     @Test

@@ -1,8 +1,8 @@
 /*
  * JsonDataStore.java
  *
- * Persistence-layer file storage: keeps rooms, students, availability, and events in
- * one UTF-8 JSON file and exposes them through the repository interfaces.
+ * Persistence-layer file storage: keeps rooms, students, availability, room closures and
+ * events in one UTF-8 JSON file and exposes them through the repository interfaces.
  */
 package com.campusplan.persistence;
 
@@ -13,6 +13,7 @@ import com.campusplan.domain.Event;
 import com.campusplan.domain.EventDetails;
 import com.campusplan.domain.EventStatus;
 import com.campusplan.domain.Room;
+import com.campusplan.domain.RoomClosures;
 import com.campusplan.domain.RoomFeature;
 import com.campusplan.domain.Student;
 import com.campusplan.domain.ValidationException;
@@ -54,15 +55,18 @@ import java.util.stream.Collectors;
  *   <li>A save writes a temporary file and then moves it over the old one, so a failed save
  *       leaves the previous file intact. The change is also undone in memory and a
  *       {@link StorageException} is thrown.</li>
+ *   <li>A file written by an earlier release loads without changes. Before the first save over it,
+ *       the original is copied to {@code <file>.v<old version>-backup}; if that copy fails, nothing is saved.</li>
  * </ul>
  */
 public class JsonDataStore {
 
     /**
-     * Version written to every data file. Version 2 adds the room and time of scheduled events;
-     * version 1 files, which have neither, still load.
+     * Version written to every data file. Version 2 adds the room and time of scheduled events.
+     * Version 3 adds room closures and each event's rescheduling history (CR-01). Version 1 and 2
+     * files still load, with no closures and empty history.
      */
-    public static final int FORMAT_VERSION = 2;
+    public static final int FORMAT_VERSION = 3;
 
     /** Oldest version that can still be loaded. */
     private static final int OLDEST_FORMAT_VERSION = 1;
@@ -82,17 +86,28 @@ public class JsonDataStore {
     /** Availability keyed by student ID, in insertion order. */
     private final Map<String, Availability> availability = new LinkedHashMap<>();
 
+    /** Room closures keyed by room ID, in insertion order. */
+    private final Map<String, RoomClosures> closures = new LinkedHashMap<>();
+
     /** Events keyed by ID, in insertion order. */
     private final Map<String, Event> events = new LinkedHashMap<>();
 
     /**
+     * Format version of the loaded file while it still needs a backup before its first save in
+     * {@link #FORMAT_VERSION}; 0 once backed up, or if the file was already current or did not exist.
+     */
+    private int backupVersion;
+
+    /**
      * Creates a store over already-validated data.
      *
-     * @param file the data file
-     * @param data the contents to start with
+     * @param file          the data file
+     * @param data          the contents to start with
+     * @param backupVersion version of an older file to back up before the first save, or 0
      */
-    private JsonDataStore(Path file, Contents data) {
+    private JsonDataStore(Path file, Contents data, int backupVersion) {
         this.file = file;
+        this.backupVersion = backupVersion;
         replaceWith(data);
     }
 
@@ -106,10 +121,13 @@ public class JsonDataStore {
      */
     public static JsonDataStore open(Path file, List<Room> catalogue) {
         if (!Files.exists(file)) {
-            return new JsonDataStore(file, new Contents(catalogue, List.of(), List.of(), List.of()));
+            return new JsonDataStore(file, new Contents(catalogue, List.of(), List.of(), List.of(), List.of()), 0);
         }
         try (InputStream in = Files.newInputStream(file)) {
-            return new JsonDataStore(file, read(in, "Data file " + file));
+            String source = "Data file " + file;
+            DataFileJson json = parse(in, source);
+            int version = json.formatVersion() < FORMAT_VERSION ? json.formatVersion() : 0;
+            return new JsonDataStore(file, validate(json, source), version);
         } catch (IOException e) {
             throw new StorageException("Could not read data file " + file + ": " + e.getMessage(), e);
         }
@@ -137,12 +155,14 @@ public class JsonDataStore {
     }
 
     /**
-     * Whether there are no students, availability, or events. Rooms do not count.
+     * Whether there are no students, availability, closures, or events. Rooms do not count, and neither does
+     * a room whose closures have all been removed.
      *
      * @return true if the application has no data of its own yet
      */
     public boolean isEmpty() {
-        return students.isEmpty() && availability.isEmpty() && events.isEmpty();
+        return students.isEmpty() && availability.isEmpty() && events.isEmpty()
+                && closures.values().stream().allMatch(c -> c.intervals().isEmpty());
     }
 
     /**
@@ -156,7 +176,7 @@ public class JsonDataStore {
         if (!isEmpty()) {
             throw new ValidationException("Seed data can only be loaded into an empty application.");
         }
-        Contents loaded = read(seed, "Seed data");
+        Contents loaded = validate(parse(seed, "Seed data"), "Seed data");
         Contents previous = snapshot();
         replaceWith(loaded);
         try {
@@ -218,6 +238,31 @@ public class JsonDataStore {
             @Override
             public void delete(String studentId) {
                 deleteFrom(availability, studentId);
+            }
+        };
+    }
+
+    /** @return room closure storage backed by this file */
+    public ClosureRepository closures() {
+        return new ClosureRepository() {
+            @Override
+            public List<RoomClosures> findAll() {
+                return List.copyOf(closures.values());
+            }
+
+            @Override
+            public Optional<RoomClosures> findByRoomId(String roomId) {
+                return Optional.ofNullable(closures.get(roomId));
+            }
+
+            @Override
+            public void save(RoomClosures entry) {
+                saveInto(closures, entry.roomId(), entry);
+            }
+
+            @Override
+            public void delete(String roomId) {
+                deleteFrom(closures, roomId);
             }
         };
     }
@@ -297,11 +342,13 @@ public class JsonDataStore {
     }
 
     /**
-     * Writes all data to a temporary file, then moves it over the data file.
+     * Writes all data to a temporary file, then moves it over the data file. A file from an earlier
+     * release is backed up first.
      *
-     * @throws StorageException if writing or moving fails; the previous data file is kept
+     * @throws StorageException if the backup, writing or moving fails; the previous data file is kept
      */
     private void persist() {
+        backUpOlderVersion();
         Path temp = file.resolveSibling(file.getFileName() + ".tmp");
         try {
             if (file.getParent() != null) {
@@ -322,6 +369,34 @@ public class JsonDataStore {
     }
 
     /**
+     * Copies a data file written by an earlier release to {@code <file>.v<version>-backup}, once, before it is
+     * first overwritten. An existing backup is never replaced: the new one gets a timestamp added to its name.
+     *
+     * @throws StorageException if the copy fails; the data file is not changed
+     */
+    private void backUpOlderVersion() {
+        if (backupVersion == 0) {
+            return;
+        }
+        String name = file.getFileName() + ".v" + backupVersion + "-backup";
+        Path backup = file.resolveSibling(name);
+        if (Files.exists(backup)) {
+            String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
+            backup = file.resolveSibling(name + "-" + stamp);
+            for (int n = 2; Files.exists(backup); n++) {
+                backup = file.resolveSibling(name + "-" + stamp + "-" + n);
+            }
+        }
+        try {
+            Files.copy(file, backup, StandardCopyOption.COPY_ATTRIBUTES);
+        } catch (IOException e) {
+            throw new StorageException("Could not back up " + file + " before saving it in the new format: "
+                    + e.getMessage() + ". The data file was not changed.", e);
+        }
+        backupVersion = 0;
+    }
+
+    /**
      * Removes a leftover temporary file, ignoring errors. Leaves anything that is not a regular file alone.
      *
      * @param temp the temporary file
@@ -338,8 +413,8 @@ public class JsonDataStore {
 
     /** @return a copy of the current contents */
     private Contents snapshot() {
-        return new Contents(rooms, List.copyOf(students.values()),
-                List.copyOf(availability.values()), List.copyOf(events.values()));
+        return new Contents(rooms, List.copyOf(students.values()), List.copyOf(availability.values()),
+                List.copyOf(closures.values()), List.copyOf(events.values()));
     }
 
     /**
@@ -353,19 +428,21 @@ public class JsonDataStore {
         data.students().forEach(s -> students.put(s.id(), s));
         availability.clear();
         data.availability().forEach(a -> availability.put(a.studentId(), a));
+        closures.clear();
+        data.closures().forEach(c -> closures.put(c.roomId(), c));
         events.clear();
         data.events().forEach(e -> events.put(e.id(), e));
     }
 
     /**
-     * Parses and fully validates data in the file format.
+     * Parses data in the file format and checks its version.
      *
      * @param in     UTF-8 JSON; not closed
      * @param source what is being read, for error messages, such as "Data file campusplan.json"
-     * @return the validated contents
-     * @throws StorageException if the JSON is malformed, the version is unknown, or a rule is broken
+     * @return the parsed file
+     * @throws StorageException if the JSON is malformed or the version is unknown
      */
-    private static Contents read(InputStream in, String source) {
+    private static DataFileJson parse(InputStream in, String source) {
         DataFileJson json;
         try {
             json = MAPPER.readValue(in, DataFileJson.class);
@@ -384,6 +461,18 @@ public class JsonDataStore {
             throw new StorageException(source + " has unsupported format version " + json.formatVersion()
                     + "; expected " + OLDEST_FORMAT_VERSION + " to " + FORMAT_VERSION + ".");
         }
+        return json;
+    }
+
+    /**
+     * Converts a parsed file into domain records and checks every rule.
+     *
+     * @param json   the parsed file
+     * @param source what was read, for error messages
+     * @return the validated contents
+     * @throws StorageException if a rule is broken
+     */
+    private static Contents validate(DataFileJson json, String source) {
         try {
             Contents data = fromJson(json);
             checkConsistent(data);
@@ -395,7 +484,7 @@ public class JsonDataStore {
 
     /**
      * Checks rules that span records: unique IDs and emails, references to existing students,
-     * and scheduled events in existing rooms.
+     * and scheduled events and closures in existing rooms.
      *
      * @param data the parsed contents
      * @throws StorageException naming the first problem found
@@ -406,9 +495,15 @@ public class JsonDataStore {
         Set<String> studentIds = unique(data.students(), Student::id, "student ID");
         unique(data.students(), Student::email, "student email");
         unique(data.availability(), Availability::studentId, "availability entry for student");
+        unique(data.closures(), RoomClosures::roomId, "closures entry for room");
         unique(data.events(), Event::id, "event ID");
         for (Availability entry : data.availability()) {
             requireStudent(studentIds, entry.studentId(), "Availability");
+        }
+        for (RoomClosures entry : data.closures()) {
+            if (!roomIds.contains(entry.roomId())) {
+                throw new StorageException("Closures refer to unknown room " + entry.roomId() + ".");
+            }
         }
         for (Event event : data.events()) {
             for (String invitee : event.details().inviteeIds()) {
@@ -465,11 +560,11 @@ public class JsonDataStore {
     private static Contents fromJson(DataFileJson json) {
         List<Availability> availability = new ArrayList<>();
         for (AvailabilityJson entry : orEmpty(json.availability())) {
-            List<AvailabilityInterval> intervals = orEmpty(entry.intervals()).stream()
-                    .map(i -> new AvailabilityInterval(LocalDate.parse(i.date()),
-                            LocalTime.parse(i.start()), LocalTime.parse(i.end())))
-                    .toList();
-            availability.add(new Availability(entry.studentId(), intervals));
+            availability.add(new Availability(entry.studentId(), intervals(entry.intervals())));
+        }
+        List<RoomClosures> closures = new ArrayList<>();
+        for (ClosureJson entry : orEmpty(json.closures())) {
+            closures.add(new RoomClosures(entry.roomId(), intervals(entry.intervals())));
         }
         List<Event> events = new ArrayList<>();
         for (EventJson e : orEmpty(json.events())) {
@@ -481,7 +576,33 @@ public class JsonDataStore {
             events.add(new Event(e.id(), details, e.status(), e.responses() == null ? Map.of() : e.responses(),
                     e.roomId(), slot));
         }
-        return new Contents(orEmpty(json.rooms()), orEmpty(json.students()), availability, events);
+        return new Contents(orEmpty(json.rooms()), orEmpty(json.students()), availability, closures, events);
+    }
+
+    /**
+     * Converts intervals from the file format, validating each one.
+     *
+     * @param json the parsed intervals, possibly null
+     * @return the domain intervals
+     * @throws ValidationException    if an interval breaks a domain rule
+     * @throws DateTimeParseException if a date or time is malformed
+     */
+    private static List<AvailabilityInterval> intervals(List<IntervalJson> json) {
+        return orEmpty(json).stream()
+                .map(i -> new AvailabilityInterval(LocalDate.parse(i.date()), LocalTime.parse(i.start()), LocalTime.parse(i.end())))
+                .toList();
+    }
+
+    /**
+     * Converts intervals into the file format.
+     *
+     * @param intervals the domain intervals
+     * @return the file representation
+     */
+    private static List<IntervalJson> toJson(List<AvailabilityInterval> intervals) {
+        return intervals.stream()
+                .map(i -> new IntervalJson(i.date().toString(), i.start().toString(), i.end().toString()))
+                .toList();
     }
 
     /**
@@ -492,9 +613,10 @@ public class JsonDataStore {
      */
     private static DataFileJson toJson(Contents data) {
         List<AvailabilityJson> availability = data.availability().stream()
-                .map(a -> new AvailabilityJson(a.studentId(), a.intervals().stream()
-                        .map(i -> new IntervalJson(i.date().toString(), i.start().toString(), i.end().toString()))
-                        .toList()))
+                .map(a -> new AvailabilityJson(a.studentId(), toJson(a.intervals())))
+                .toList();
+        List<ClosureJson> closures = data.closures().stream()
+                .map(c -> new ClosureJson(c.roomId(), toJson(c.intervals())))
                 .toList();
         List<EventJson> events = data.events().stream()
                 .map(e -> new EventJson(e.id(), e.details().title(), e.details().inviteeIds(),
@@ -502,9 +624,9 @@ public class JsonDataStore {
                         e.details().durationMinutes(), e.details().requiredFeatures(),
                         e.details().minimumAttendance(), e.status(), e.responses(), e.roomId(),
                         e.slot() == null ? null : new IntervalJson(e.slot().date().toString(),
-                                e.slot().start().toString(), e.slot().end().toString())))
+                                e.slot().start().toString(), e.slot().end().toString()), List.of()))
                 .toList();
-        return new DataFileJson(FORMAT_VERSION, data.rooms(), data.students(), availability, events);
+        return new DataFileJson(FORMAT_VERSION, data.rooms(), data.students(), availability, closures, events);
     }
 
     /**
@@ -519,17 +641,24 @@ public class JsonDataStore {
     }
 
     /** Everything the store holds, as domain records. */
-    private record Contents(List<Room> rooms, List<Student> students,
-                            List<Availability> availability, List<Event> events) {
+    private record Contents(List<Room> rooms, List<Student> students, List<Availability> availability,
+                            List<RoomClosures> closures, List<Event> events) {
     }
 
-    /** Top-level shape of the data file. Rooms and students are written as their domain records. */
+    /**
+     * Top-level shape of the data file. Rooms and students are written as their domain records.
+     * Files before version 3 have no closures.
+     */
     record DataFileJson(int formatVersion, List<Room> rooms, List<Student> students,
-                        List<AvailabilityJson> availability, List<EventJson> events) {
+                        List<AvailabilityJson> availability, List<ClosureJson> closures, List<EventJson> events) {
     }
 
     /** One student's availability in the data file. */
     record AvailabilityJson(String studentId, List<IntervalJson> intervals) {
+    }
+
+    /** One room's closures in the data file. */
+    record ClosureJson(String roomId, List<IntervalJson> intervals) {
     }
 
     /** One availability interval in the data file, with ISO date and HH:mm times. */
@@ -538,12 +667,13 @@ public class JsonDataStore {
 
     /**
      * One event in the data file, with ISO dates. The room and time are present only for a
-     * SCHEDULED event and are left out of the file otherwise.
+     * SCHEDULED event and are left out of the file otherwise. The rescheduling history is always
+     * written empty: its entries are defined by CR-02. Files before version 3 have none.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record EventJson(String id, String title, List<String> inviteeIds, String firstDay, String lastDay,
                      int durationMinutes, Set<RoomFeature> requiredFeatures, int minimumAttendance,
                      EventStatus status, Map<String, AttendanceResponse> responses,
-                     String roomId, IntervalJson slot) {
+                     String roomId, IntervalJson slot, List<Object> history) {
     }
 }

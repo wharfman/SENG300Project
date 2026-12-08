@@ -1,6 +1,6 @@
 # CampusPlan SENG 300 Project
 
-CampusPlan is a menu-driven command-line application that helps a student society organizer plan study sessions, meetings and workshops. In release P1 the organizer can manage students, browse and filter the room catalogue, record each student's availability, and create and edit draft events. In release P2 the organizer can also get the top five rooms and times for a draft event, with who can and can't attend, schedule the event in one of them, and cancel a scheduled event. The organizer can record attendance responses, view eligible participant counts separately from attendance responses, filter events by date and status, view event details, export event rosters as CSV files, and undo and redo changes. All data is saved to a local JSON file after every change.
+CampusPlan is a menu-driven command-line application that helps a student society organizer plan study sessions, meetings and workshops. In release P1 the organizer can manage students, browse and filter the room catalogue, record each student's availability, and create and edit draft events. In release P2 the organizer can also get the top five rooms and times for a draft event, with who can and can't attend, schedule the event in one of them, and cancel a scheduled event. The organizer can record attendance responses, view eligible participant counts separately from attendance responses, filter events by date and status, view event details, export event rosters as CSV files, and undo and redo changes. In release P3 the organizer can record room closures: a closed room isn't booked or accepted for that time, and scheduled events in it are flagged `NEEDS_REPLAN`. Data files from P1 and P2 open without edits and are backed up before they are first saved in the new format. All data is saved to a local JSON file after every change.
 
 ## Prerequisites
 
@@ -35,17 +35,28 @@ The main menu:
 | 1-4 | Add, edit, view and search students. Viewing a student also shows their availability by date. |
 | 5-6 | List rooms, or filter by minimum capacity and required features. |
 | 7-9 | Add, remove and view a student's availability. Dates are `YYYY-MM-DD`, times are `HH:MM` on the hour or half hour, between 08:00 and 22:00. Removing availability that conflicts with an accepted scheduled event is rejected. |
-| 10-12 | Create, edit and view events. Only drafts can be edited. When editing, leave an answer blank to keep the current value, or type `NONE` to clear the required features. Viewing a scheduled event also shows its room, time and eligible participant count. Attendance response totals and individual responses are shown separately. |
-| 13 | List events with optional date and status filters. Leave either filter blank to include all values. Scheduled events are filtered by their scheduled date; draft and cancelled events are filtered by their date window. |
+| 10-12 | Create, edit and view events. Only drafts can be edited. When editing, leave an answer blank to keep the current value, or type `NONE` to clear the required features. Viewing a scheduled event also shows its room, time and eligible participant count, and a `Needs replan:` line if its room is closed during its time. Attendance response totals and individual responses are shown separately. |
+| 13 | List events with optional date and status filters. Leave either filter blank to include all values. Scheduled events are filtered by their scheduled date; draft and cancelled events are filtered by their date window. A scheduled event whose room is closed during its time is shown as `SCHEDULED NEEDS_REPLAN`, and is still included when filtering by `SCHEDULED`. |
 | 14 | Suggest times for a draft event. Shows the top five room and time options (most people able to attend first, then earliest, then the closest-fitting room), with who can attend and why the others can't. If nothing works, it shows how many options failed because of the room and how many because too few people could come. Nothing is booked. |
-| 15 | Schedule a draft event. Shows the same list as option 14, then you pick one by number (blank keeps it as a draft). The choice is checked again before it is saved, so if the room has been booked or too few people can come any more, you get an `Error:` and nothing changes. Scheduling books the room; nobody's response changes. |
+| 15 | Schedule a draft event. Shows the same list as option 14, then you pick one by number (blank keeps it as a draft). The choice is checked again before it is saved, so if the room has been booked or closed, or too few people can come any more, you get an `Error:` and nothing changes. Scheduling books the room; nobody's response changes. |
 | 16 | Cancel a scheduled event. It shows the event and asks you to type `YES`; anything else leaves it as it was. A cancelled event keeps its responses, frees its room, and can't be scheduled again. |
-| 17 | Record an invitee's attendance response for a scheduled event (PENDING, ACCEPTED or DECLINED). Accepting requires full availability and no overlapping accepted event. Changing a response to PENDING or DECLINED releases the attendance commitment. |
+| 17 | Record an invitee's attendance response for a scheduled event (PENDING, ACCEPTED or DECLINED). Accepting requires the event's room to be open for its whole time, full availability and no overlapping accepted event. Changing a response to PENDING or DECLINED releases the attendance commitment. |
 | 18 | Export an event roster as a UTF-8 CSV file. Enter the event ID and destination filename. Includes student IDs, names, emails and attendance responses. Existing files are not overwritten. |
-| 19-20 | Undo the last change, or redo the last undone change. Every successful change made in this session can be undone, newest first (adding or editing students, availability and events, scheduling and cancelling). Undoing scheduling makes the event a draft again and frees the room. Making a new change after an undo means the undone change can no longer be redone. Exports, viewing and rejected input are not changes, so they are never undone. The result is saved straight away. |
+| 19-20 | Undo the last change, or redo the last undone change. Every successful change made in this session can be undone, newest first (adding or editing students, availability and events, scheduling and cancelling, recording responses, and adding or removing room closures). Undoing scheduling makes the event a draft again and frees the room. Making a new change after an undo means the undone change can no longer be redone. Exports, viewing and rejected input are not changes, so they are never undone. The result is saved straight away. |
+| 21-23 | Add, remove and list room closures. See [Room closures](#room-closures) below. |
 | 0 | Quit. Everything is already saved. |
 
 Errors are printed as one `Error:` line and the menu is shown again; a rejected action never changes saved data.
+
+### Room closures
+
+A closure records that a room can't be used at a certain time, for example because of a repair. It uses the same date and time rules as availability.
+
+- **Add (21).** Enter the room ID, date, start and end. The same closure twice is rejected. Overlapping closures of one room are both kept, and together they block all of their time. CampusPlan then lists every scheduled event in that room whose time overlaps the closure as `Needs replan`.
+- **Remove (22).** Enter the room ID and exactly the date and times the closure was added with. Other closures stay, even overlapping ones. CampusPlan lists any event that no longer needs a replan.
+- **List (23).** Every closure by room, date and time, with the events it affects.
+
+While a room is closed, it is not suggested or scheduled for any time that overlaps the closure, and nobody can accept an event booked there at that time. Nothing already arranged changes: the event stays `SCHEDULED` and keeps its room and every response, and its accepted invitees can't accept anything else at that time. The `NEEDS_REPLAN` flag is worked out from the current closures each time, so removing the last overlapping closure or cancelling the event clears it straight away. Adding and removing closures can be undone.
 
 ### Exporting an event roster
 
@@ -65,13 +76,13 @@ not modify saved application data. Existing files are not overwritten.
 
 | Data | Location | Persistence |
 |---|---|---|
-| Students, availability, events and rooms | `data/campusplan.json` (relative to the folder you run from), or the path given as the first program argument | Saved as UTF-8 JSON after every change. The full path is printed at startup. |
+| Students, availability, room closures, events and rooms | `data/campusplan.json` (relative to the folder you run from), or the path given as the first program argument | Saved as UTF-8 JSON after every change. The full path is printed at startup. |
 | Built-in room catalogue | [src/main/resources/seed/rooms.json](src/main/resources/seed/rooms.json) | Read-only. Copied into the data file the first time something is saved. |
 | Sample datasets | [sample-data/](sample-data/) (also bundled in `src/main/resources/seed/`) | Read-only. Offered on first start. |
 
 The `data/` folder is in `.gitignore`, so personal data is never committed.
 
-The data file holds a `formatVersion` number (currently `2`) and one list each of rooms, students, availability and events. A scheduled event also has a `roomId` and a `slot` (date, start and end). Version 1 files from P1 still load and are saved as version 2 after the next change. Dates are stored as `YYYY-MM-DD` and times as `HH:MM`, with no time zone. Saving writes a temporary file and then replaces the data file, so the file is never left half-written.
+The data file holds a `formatVersion` number (currently `3`) and one list each of rooms, students, availability, room closures and events. A scheduled event also has a `roomId` and a `slot` (date, start and end), and every event has a rescheduling `history` list. Version 1 and 2 files from P1 and P2 still load without edits, with no closures and empty history. Before the first save over one of them, the original is copied to `campusplan.json.v1-backup` or `campusplan.json.v2-backup` (an existing backup is never replaced), and the file is then saved as version 3. If the backup can't be made, nothing is saved. Dates are stored as `YYYY-MM-DD` and times as `HH:MM`, with no time zone. Saving writes a temporary file and then replaces the data file, so the file is never left half-written.
 
 ## Seed data
 
@@ -81,7 +92,7 @@ When CampusPlan starts and there is no data file, it says so and offers:
 2. **Sample data where no meeting can be scheduled.** `sample-data/campusplan-no-suggestion.json`: identical, except E001 needs all six invitees. S006 is never free in its window, so no room and time qualifies.
 3. **Start with no data.** Nothing is written until the first change. Pressing Enter also chooses this.
 
-`sample-data/campusplan-p2.json` is not offered at startup. It is a data file saved by the P2 release (format version 2), kept unchanged so P3 can test that it still loads. It was made from the first sample by scheduling E001, E002 and E003, recording responses on E001, cancelling E002 and creating draft E004. To open it, copy it and pass the copy as the data file: `./mvnw -q compile exec:java -Dexec.args="path/to/copy.json"`.
+`sample-data/campusplan-p2.json` is not offered at startup. It is a data file saved by the P2 release (format version 2), kept unchanged so P3 can test that it still loads. Opening a copy upgrades the copy to version 3 on its first change, after backing it up as `<copy>.v2-backup`. It was made from the first sample by scheduling E001, E002 and E003, recording responses on E001, cancelling E002 and creating draft E004. To open it, copy it and pass the copy as the data file: `./mvnw -q compile exec:java -Dexec.args="path/to/copy.json"`.
 
 Seed data can only be loaded into an empty application. It is never offered again once data exists. To load it again, reset as described below.
 
@@ -112,10 +123,11 @@ If a save fails, for example because the folder is read-only, the change is not 
 
 ## Known limitations
 
-- **P2 in progress.** Suggestions (FR-04), scheduling and cancelling (FR-05), attendance responses (FR-06), event filtering and roster export (FR-07) are complete. Undo and redo (FR-08) are implemented and tested on the feature branch, including recording attendance responses.
+- **P3 in progress.** P1 and P2 (FR-01 to FR-08) and CR-01 room closures (FR-09) are complete. CR-02 replacement plans (FR-10) are not built yet, so a flagged event can only be cancelled, or kept until its closure is removed. The rescheduling `history` in the data file is always empty until then.
 - **Undo history lasts one session.** Closing CampusPlan clears it, although every undo is already saved. Loading sample data at startup can't be undone.
 - **A cancelled event forgets its room and time.** Only scheduled events keep them, so viewing a cancelled event doesn't show where it was going to be.
 - **Rooms are read-only** from the app. They can only be changed by editing the JSON files.
+- **Closures can't be edited.** Remove the closure and add the corrected one.
 - **No way to delete students or events.** Physical deletion is out of scope in the brief.
 - **Non-ASCII text on Windows.** Data is always stored correctly as UTF-8, but the Windows console may show characters such as `李` as `?`, and typing them may not work, unless the console uses UTF-8 (run `chcp 65001` first).
 - **One user at a time.** Running two copies on the same data file at once is not supported; the last save wins.
@@ -128,11 +140,11 @@ CampusPlan uses a layered architecture. Each layer is a package under `com.campu
 | Layer | Package | Responsibility | Key classes |
 |---|---|---|---|
 | UI | `ui` | Menu-driven command-line interface | `CampusPlanCli`, `CorruptDataPrompt` |
-| Application | `application` | Use cases and rules that span many records, such as ID assignment, unique emails, invitees existing and protection of accepted attendance commitments when removing availability | `StudentService`, `RoomService`, `AvailabilityService`, `EventService`, `SeedLoader`, `RosterExportService` |
+| Application | `application` | Use cases and rules that span many records, such as ID assignment, unique emails, invitees existing, protection of accepted attendance commitments when removing availability, and room closures | `StudentService`, `RoomService`, `AvailabilityService`, `EventService`, `SeedLoader`, `RosterExportService`, `ClosureService` |
 | Application | `application.command` | Undo and redo of every change (Command pattern) | `Command`, `CommandHistory`, `SaveRecordCommand` |
-| Application | `application.scheduling` | Scheduling suggestions, attendance response validation and participant eligibility: the room and invitee rules (Strategy pattern) and the ranking | `SchedulingService`, `Suggestion`, `SuggestionResult`, `Schedule`, `RoomRule`, `InviteeRule` and the five rule classes |
-| Domain | `domain` | Immutable records that enforce their own rules | `Student`, `Room`, `AvailabilityInterval`, `Availability`, `EventDetails`, `Event`, `ValidationException` |
-| Persistence | `persistence` | Storage interfaces and their implementations | `StudentRepository`, `RoomRepository`, `AvailabilityRepository`, `EventRepository`, the `InMemory*` test repositories, `JsonDataStore`, `JsonRoomRepository`, `StorageException` |
+| Application | `application.scheduling` | Scheduling suggestions, attendance response validation, participant eligibility and the NEEDS_REPLAN flag: the room and invitee rules (Strategy pattern) and the ranking | `SchedulingService`, `Suggestion`, `SuggestionResult`, `Schedule`, `RoomRule`, `InviteeRule` and the six rule classes |
+| Domain | `domain` | Immutable records that enforce their own rules | `Student`, `Room`, `AvailabilityInterval`, `Availability`, `RoomClosures`, `EventDetails`, `Event`, `ValidationException` |
+| Persistence | `persistence` | Storage interfaces and their implementations | `StudentRepository`, `RoomRepository`, `AvailabilityRepository`, `EventRepository`, `ClosureRepository`, the `InMemory*` test repositories, `JsonDataStore`, `JsonRoomRepository`, `StorageException` |
 
 Dependencies between layers:
 

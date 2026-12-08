@@ -4,6 +4,21 @@ All notable changes to CampusPlan, by release. Each entry links the GitHub issue
 
 Only FR-06 and FR-07 were tracked as GitHub issues in P2. FR-04, FR-05 and FR-08 were tracked through their pull requests only, so those entries link the pull request.
 
+## [Unreleased] - P3
+
+### Added
+
+- **CR-01 (FR-09) Room closures.** Options 21, 22 and 23 add, remove and list room closures, using the same date and time rules as availability. An exact duplicate is rejected; overlapping closures are kept separately and block their combined time. Adding a closure names the scheduled events that now need a replan, and removing one names those that no longer do. Adding and removing can be undone and redone. New classes: `RoomClosures`, `ClosureRepository`, `InMemoryClosureRepository`, `ClosureService` and `RoomOpenRule`.
+- **NEEDS_REPLAN flag.** A scheduled event whose room is closed during its time is shown as `SCHEDULED NEEDS_REPLAN` in the event list, and its view names the closures. The flag is worked out from the current closures and never saved, so it clears when the last overlapping closure is removed or the event is cancelled. The event keeps its status, room, time and responses.
+- **Tests.** `RoomClosuresTest`, `RoomOpenRuleTest`, `SchedulingServiceClosureTest`, `ClosureServiceTest`, `JsonDataStoreMigrationTest` and `CampusPlanCliClosureAcceptanceTest` (479 tests in total).
+- **Documents.** `requirements-p3.md` with the CR-01 change-impact analysis, use cases UC-14 to UC-16, acceptance criteria AC-14 to AC-16, migration approach and ADR-006.
+
+### Changed
+
+- **Data file format version 3.** Adds a `closures` list and an empty rescheduling `history` on every event. Version 1 and 2 files load without edits, and the original is copied to `campusplan.json.v1-backup` or `.v2-backup` before the first save over it. A failed backup saves nothing.
+- **Scheduling respects closures.** A closed room is never suggested or scheduled at an overlapping time and counts as a room rejection. Confirming a suggestion whose room has since been closed is rejected. ACCEPTED is rejected for an event whose room is closed during its time; PENDING and DECLINED are still saved.
+- **`SchedulingService` and `CampusPlanCli`** take the closure store and `ClosureService`, and `Main` wires them.
+
 ## [p2] - 2026-11-30
 
 ### Added
