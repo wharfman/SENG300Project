@@ -17,6 +17,8 @@ import com.campusplan.application.command.CommandHistory;
 import com.campusplan.application.scheduling.SchedulingService;
 import com.campusplan.application.scheduling.Suggestion;
 import com.campusplan.application.scheduling.SuggestionResult;
+import com.campusplan.application.scheduling.ReplacementPreview;
+import com.campusplan.domain.ReschedulingHistoryEntry;
 import com.campusplan.domain.AttendanceResponse;
 import com.campusplan.domain.AvailabilityInterval;
 import com.campusplan.domain.Event;
@@ -86,6 +88,8 @@ public class CampusPlanCli {
              21. Add room closure
              22. Remove room closure
              23. List room closures
+             24. Reschedule event
+             25. View rescheduling history
               0. Quit""";
 
     /** Student workflows. */
@@ -176,6 +180,8 @@ public class CampusPlanCli {
                     case "21" -> addClosure();
                     case "22" -> removeClosure();
                     case "23" -> listClosures();
+                    case "24" -> rescheduleEvent();
+                    case "25" -> viewReschedulingHistory();
                     default -> out.println("Unknown option: " + choice);
                 }
             } catch (ValidationException | StorageException e) {
@@ -507,19 +513,31 @@ public class CampusPlanCli {
      * @throws ValidationException if the event is not a draft
      */
     private List<Suggestion> showSuggestions(Event event) {
-        SuggestionResult result = scheduling.suggest(event.id());
+        return printSuggestions(event, scheduling.suggest(event.id()), false);
+    }
+
+    /**
+     * Prints ranked scheduling or replacement suggestions,
+     * including eligibility explanations and rejection counts.
+     *
+     * @param event the event being planned
+     * @param result the evaluated suggestions
+     * @param replacement true for replacement suggestions
+     * @return the suggestions in their displayed order
+     */
+    private List<Suggestion> printSuggestions(
+            Event event, SuggestionResult result, boolean replacement) {
+
         int invitees = event.details().inviteeIds().size();
         if (result.top().isEmpty()) {
-            out.println("No suggestions: no room and time can host " + event.id() + " " + event.details().title() + ".");
-            out.println("  Rejected for the room (too small, missing a feature, or already booked): "
-                    + result.rejectedForRoom());
+            out.println((replacement ? "No replacement suggestions" : "No suggestions") + ": no room and time can host " + event.id() + " " + event.details().title() + ".");
+            out.println((replacement ? "  Rejected for the room (too small, missing a feature, closed, or already booked): " : "  Rejected for the room (too small, missing a feature, or already booked): ") + result.rejectedForRoom());
             out.println("  Rejected for attendance (fewer than " + event.details().minimumAttendance()
                     + " eligible invitees): " + result.rejectedForAttendance());
             return result.top();
         }
         Map<String, Room> roomsById = roomsById();
-        out.println("Top suggestions for " + event.id() + " " + event.details().title()
-                + " (nothing is reserved until an event is scheduled):");
+        out.println((replacement ? "Top replacement suggestions for " : "Top suggestions for ") + event.id() + " " + event.details().title() + (replacement ? " (the current reservation remains until confirmation):" : " (nothing is reserved until an event is scheduled):"));
         int rank = 1;
         for (Suggestion s : result.top()) {
             out.printf("%d. %s %s  %s %s-%s  %d of %d eligible%n", rank++, s.roomId(),
@@ -559,6 +577,173 @@ public class CampusPlanCli {
         }
         Event scheduled = scheduling.confirm(event.id(), shown.get(pick - 1));
         out.println("Scheduled " + scheduled.id() + " " + scheduled.details().title() + " in " + formatBooking(scheduled) + ".");
+    }
+
+        /**
+         * Offers replacement suggestions for a scheduled event,
+         * previews the consequences and confirms only after explicit approval.
+         */
+        private void rescheduleEvent() {
+            Event event = events.get(promptOrEmpty("Event ID"));
+
+            SuggestionResult result =
+                    scheduling.suggestReplacements(event.id());
+
+            out.println("Current reservation: " + formatBooking(event));
+
+            if (scheduling.needsReplan(event.id())) {
+                out.println("Status: SCHEDULED NEEDS_REPLAN");
+            }
+
+            List<Suggestion> shown =
+                    printSuggestions(event, result, true);
+
+            if (shown.isEmpty()) {
+                out.println("The current reservation and responses remain unchanged.");
+                out.println("Leave the event as it is or use option 16 to cancel it.");
+                return;
+            }
+
+            String answer = promptOrEmpty(
+                    "Replacement suggestion (1-" + shown.size()
+                            + ", blank to leave unchanged)");
+
+            if (answer.isBlank()) {
+                out.println("No replacement selected; nothing changed.");
+                return;
+            }
+
+            int pick = parseNumber(answer, "Suggestion number");
+
+            if (pick < 1 || pick > shown.size()) {
+                throw new ValidationException(
+                        "Suggestion number must be 1-" + shown.size() + ".");
+            }
+
+            ReplacementPreview preview =
+                    scheduling.previewReplacement(
+                            event.id(), shown.get(pick - 1));
+
+            printReplacementPreview(preview);
+
+            if (!"YES".equals(promptOrEmpty(
+                    "Type YES to confirm the replacement"))) {
+                out.println("Replacement discarded; nothing changed.");
+                return;
+            }
+
+            Event replacement = scheduling.confirmReplacement(preview);
+
+            out.println("Rescheduled " + replacement.id() + " "
+                    + replacement.details().title()
+                    + " in " + formatBooking(replacement) + ".");
+
+            out.println("Previous reservation and responses saved in rescheduling history.");
+        }
+
+        /**
+         * Displays the consequences of a replacement before confirmation.
+         *
+         * @param preview the validated replacement preview
+         */
+        private void printReplacementPreview(ReplacementPreview preview) {
+            Event original = preview.original();
+            Suggestion proposed = preview.proposed();
+
+            out.println("Replacement preview for " + original.id() + ":");
+
+            out.println("Current reservation: " + formatBooking(original));
+
+            out.println("Proposed reservation: "
+                    + proposed.roomId() + " "
+                    + roomsById().get(proposed.roomId()).name()
+                    + ", " + describe(proposed.slot()));
+
+            out.println("Eligible students: "
+                    + proposed.eligibleCount() + " of "
+                    + original.details().inviteeIds().size());
+
+            for (String id : proposed.eligible()) {
+                out.println("  " + id + " " + students.get(id).name());
+            }
+
+            out.println("Students losing eligibility:");
+
+            if (preview.losingEligibility().isEmpty()) {
+                out.println("  None");
+            } else {
+                for (String id : preview.losingEligibility()) {
+                    out.println("  " + id + " " + students.get(id).name()
+                            + ": " + proposed.ineligibleReasons().get(id));
+                }
+            }
+
+            if (preview.timeChanged()) {
+                out.println("Date or time changed: all responses will reset to PENDING.");
+                out.println("Attendance responses that will change:");
+
+                if (preview.responsesToReset().isEmpty()) {
+                    out.println("  None; all responses are already PENDING.");
+                } else {
+                    original.details().inviteeIds().forEach(id -> {
+                        if (preview.responsesToReset().containsKey(id)) {
+                            out.println("  " + id + " "
+                                    + students.get(id).name() + ": "
+                                    + preview.responsesToReset().get(id)
+                                    + " -> PENDING");
+                        }
+                    });
+                }
+            } else {
+                out.println("Room-only change: all attendance responses will be preserved.");
+            }
+
+            out.println("Nothing changes until the replacement is confirmed.");
+        }
+
+    /**
+     * Displays previous reservations and attendance responses
+     * in chronological order without modifying the event.
+     */
+    private void viewReschedulingHistory() {
+        Event event = events.get(promptOrEmpty("Event ID"));
+
+        out.println("Rescheduling history for " + event.id()
+                + " " + event.details().title() + ":");
+
+        if (event.history().isEmpty()) {
+            out.println("No rescheduling history.");
+            return;
+        }
+
+        Map<String, Room> byId = roomsById();
+
+        int number = 1;
+
+        for (ReschedulingHistoryEntry previous : event.history()) {
+            out.println("Previous reservation " + number++ + ":");
+
+            out.println("  Room and time: "
+                    + previous.roomId() + " "
+                    + byId.get(previous.roomId()).name()
+                    + ", " + describe(previous.slot()));
+
+            out.println("  Attendance responses:");
+
+            previous.responses().forEach((id, response) ->
+                    out.printf("    %-5s %-30s %s%n",
+                            id, students.get(id).name(), response));
+        }
+
+        out.println("Current status: " + event.status());
+
+        if (event.status() == EventStatus.SCHEDULED) {
+            out.println("Current reservation: " + formatBooking(event));
+
+            if (scheduling.needsReplan(event.id())) {
+                out.println("Status: SCHEDULED NEEDS_REPLAN");
+            }
+        }
     }
 
     /**
