@@ -10,7 +10,7 @@ The week 7 analysis written before implementation is in `requirements-p3.md` sec
 |---|---|---|
 | **What the client asked for** | Record room closures, flag SCHEDULED events that overlap them as NEEDS_REPLAN, block new bookings and acceptances, and load P2 data files without edits. | Offer replacement plans for a scheduled event, preview the consequences, confirm atomically with revalidation, keep the old plan in read-only history, and undo the whole change. |
 | **Implemented by** | Gavin Kyle, reviewed and approved by Matthew Hajas | Matthew Hajas, merged by Gavin Kyle |
-| **Pull request** | #14, merged 7 Dec 2026 | #16 (issue #15), merged 9 Dec 2026 |
+| **Pull request** | #14, merged 7 Dec 2026 | #16 (issue #15), merged 8 Dec 2026 |
 | **New classes** | `RoomClosures`, `ClosureRepository`, `InMemoryClosureRepository`, `ClosureService`, `RoomOpenRule` | `ReschedulingHistoryEntry`, `ReplacementPreview` |
 | **New menu options** | 21 Add, 22 Remove, 23 List room closures | 24 Reschedule event, 25 View rescheduling history |
 | **Data format** | Version 2 to version 3: `closures` list and an empty `history` list per event; backup before first migrated save | Fills the version 3 `history` list; no new version |
