@@ -191,6 +191,146 @@ public class SchedulingService {
     }
 
     /**
+     * Previews a replacement for a scheduled event without changing
+     * its reservation, attendance responses or rescheduling history.
+     *
+     * @param eventId ID of the scheduled event
+     * @param chosen the proposed replacement suggestion
+     * @return the validated replacement and its consequences
+     * @throws ValidationException if the replacement is invalid
+     */
+    public ReplacementPreview previewReplacement(String eventId, Suggestion chosen) {
+        Event event = find(eventId);
+
+        if (event.status() != EventStatus.SCHEDULED) {
+            throw new ValidationException(
+                    "Only SCHEDULED events can be rescheduled.");
+        }
+
+        if (chosen == null || chosen.slot() == null) {
+            throw new ValidationException(
+                    "A replacement suggestion is required.");
+        }
+
+        AvailabilityInterval slot = chosen.slot();
+
+        if (event.roomId().equals(chosen.roomId())
+                && event.slot().equals(slot)) {
+            throw new ValidationException(
+                    "The replacement must differ from the current plan.");
+        }
+
+        Room room = rooms.findAll().stream()
+                .filter(r -> r.id().equals(chosen.roomId()))
+                .findFirst()
+                .orElseThrow(() -> new ValidationException(
+                        "No room with ID " + chosen.roomId() + "."));
+
+        if (!slots(event.details()).contains(slot)) {
+            throw new ValidationException(
+                    "The replacement time does not fit the event's planning requirements.");
+        }
+
+        Schedule schedule = snapshotExcluding(event.id());
+
+        Optional<String> roomProblem =
+                roomFailure(event, room, slot, schedule);
+
+        if (roomProblem.isPresent()) {
+            throw new ValidationException(
+                    "That replacement is no longer valid: "
+                            + roomProblem.get() + ".");
+        }
+
+        Suggestion proposed = explain(event, room, slot, schedule);
+
+        if (proposed.eligibleCount() < event.details().minimumAttendance()) {
+            throw new ValidationException(
+                    "That replacement is no longer valid: only "
+                            + proposed.eligibleCount() + " of "
+                            + event.details().inviteeIds().size()
+                            + " invitees can attend, fewer than the minimum of "
+                            + event.details().minimumAttendance() + ".");
+        }
+
+        List<String> losingEligibility = event.details().inviteeIds().stream()
+                .filter(studentId -> INVITEE_RULES.stream()
+                        .allMatch(rule -> rule.check(
+                                studentId, event.slot(), schedule).isEmpty()))
+                .filter(studentId -> !proposed.eligible().contains(studentId))
+                .toList();
+
+        Map<String, AttendanceResponse> responsesToReset =
+                new LinkedHashMap<>();
+
+        if (!event.slot().equals(slot)) {
+            event.responses().forEach((studentId, response) -> {
+                if (response != AttendanceResponse.PENDING) {
+                    responsesToReset.put(studentId, response);
+                }
+            });
+        }
+
+        return new ReplacementPreview(
+                event, proposed, losingEligibility, responsesToReset);
+    }
+
+    /**
+     * Confirms a previously previewed replacement after revalidating
+     * it against the current scheduling data.
+     *
+     * The reservation, attendance responses and rescheduling history
+     * are updated together as one undoable operation.
+     *
+     * @param preview the replacement previously shown to the organizer
+     * @return the stored event with its replacement reservation
+     * @throws ValidationException if the preview is missing, outdated
+     *                             or no longer valid
+     */
+    public Event confirmReplacement(ReplacementPreview preview) {
+        if (preview == null) {
+            throw new ValidationException(
+                    "A replacement preview is required.");
+        }
+
+        Event event = find(preview.original().id());
+
+        // Do not confirm a preview if the original event has changed.
+        if (!event.equals(preview.original())) {
+            throw new ValidationException(
+                    "The event has changed since the preview. "
+                            + "Generate a new replacement preview.");
+        }
+
+        // Recheck the proposed replacement against current scheduling data.
+        ReplacementPreview current = previewReplacement(
+                event.id(), preview.proposed());
+
+        // Require another preview if the consequences have changed.
+        if (!current.equals(preview)) {
+            throw new ValidationException(
+                    "The replacement has changed since the preview. "
+                            + "Generate a new replacement preview.");
+        }
+
+        Suggestion proposed = current.proposed();
+
+        Event replacement = event.reschedule(
+                proposed.roomId(), proposed.slot());
+
+        history.run(SaveRecordCommand.replace(
+                "Reschedule event " + event.id() + " "
+                        + event.details().title()
+                        + " in " + proposed.roomId()
+                        + " on " + proposed.slot().date()
+                        + " " + proposed.slot().start()
+                        + "-" + proposed.slot().end(),
+                event, replacement, events::save));
+
+        return replacement;
+    }
+
+    /**
      * Schedules a draft event in a suggested room and time, reserving the room. Showing a
      * suggestion reserved nothing, so every rule is checked again against the current data
      * first. Responses are not changed; eligible invitees are not accepted automatically.
