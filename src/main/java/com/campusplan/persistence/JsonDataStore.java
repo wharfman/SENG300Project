@@ -17,6 +17,7 @@ import com.campusplan.domain.RoomClosures;
 import com.campusplan.domain.RoomFeature;
 import com.campusplan.domain.Student;
 import com.campusplan.domain.ValidationException;
+import com.campusplan.domain.ReschedulingHistoryEntry;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -483,8 +484,9 @@ public class JsonDataStore {
     }
 
     /**
-     * Checks rules that span records: unique IDs and emails, references to existing students,
-     * and scheduled events and closures in existing rooms.
+     * Checks rules that span records: unique IDs and emails,
+     * references to existing students, and scheduled events,
+     * closures and rescheduling history in existing rooms.
      *
      * @param data the parsed contents
      * @throws StorageException naming the first problem found
@@ -506,6 +508,14 @@ public class JsonDataStore {
             }
         }
         for (Event event : data.events()) {
+            for (ReschedulingHistoryEntry previous : event.history()) {
+                if (!roomIds.contains(previous.roomId())) {
+                    throw new StorageException(
+                            "Rescheduling history for event " + event.id()
+                                    + " refers to unknown room "
+                                    + previous.roomId() + ".");
+                }
+            }
             for (String invitee : event.details().inviteeIds()) {
                 requireStudent(studentIds, invitee, "Event " + event.id());
             }
@@ -573,8 +583,26 @@ public class JsonDataStore {
                     e.durationMinutes(), e.requiredFeatures(), e.minimumAttendance());
             AvailabilityInterval slot = e.slot() == null ? null : new AvailabilityInterval(
                     LocalDate.parse(e.slot().date()), LocalTime.parse(e.slot().start()), LocalTime.parse(e.slot().end()));
-            events.add(new Event(e.id(), details, e.status(), e.responses() == null ? Map.of() : e.responses(),
-                    e.roomId(), slot));
+            List<ReschedulingHistoryEntry> history = new ArrayList<>();
+
+            for (ReschedulingHistoryJson entry : orEmpty(e.history())) {
+                if (entry == null || entry.slot() == null) {
+                    throw new ValidationException(
+                            "Rescheduling history requires a previous reservation.");
+                }
+
+                AvailabilityInterval previousSlot =
+                        intervals(List.of(entry.slot())).get(0);
+
+                history.add(new ReschedulingHistoryEntry(
+                        entry.roomId(),
+                        previousSlot,
+                        entry.responses()));
+            }
+
+            events.add(new Event(e.id(), details, e.status(),
+                    e.responses() == null ? Map.of() : e.responses(),
+                    e.roomId(), slot, history));
         }
         return new Contents(orEmpty(json.rooms()), orEmpty(json.students()), availability, closures, events);
     }
@@ -624,7 +652,16 @@ public class JsonDataStore {
                         e.details().durationMinutes(), e.details().requiredFeatures(),
                         e.details().minimumAttendance(), e.status(), e.responses(), e.roomId(),
                         e.slot() == null ? null : new IntervalJson(e.slot().date().toString(),
-                                e.slot().start().toString(), e.slot().end().toString()), List.of()))
+                                    e.slot().start().toString(), e.slot().end().toString()),
+                                    e.history().stream()
+                                            .map(h -> new ReschedulingHistoryJson(
+                                                    h.roomId(),
+                                                    new IntervalJson(
+                                                            h.slot().date().toString(),
+                                                            h.slot().start().toString(),
+                                                            h.slot().end().toString()),
+                                                    h.responses()))
+                                            .toList()))
                 .toList();
         return new DataFileJson(FORMAT_VERSION, data.rooms(), data.students(), availability, closures, events);
     }
@@ -666,14 +703,26 @@ public class JsonDataStore {
     }
 
     /**
-     * One event in the data file, with ISO dates. The room and time are present only for a
-     * SCHEDULED event and are left out of the file otherwise. The rescheduling history is always
-     * written empty: its entries are defined by CR-02. Files before version 3 have none.
+     * A previous event reservation and its attendance responses
+     * recorded before a replacement was confirmed (CR-02).
+     */
+    record ReschedulingHistoryJson(
+            String roomId,
+            IntervalJson slot,
+            Map<String, AttendanceResponse> responses) {
+    }
+
+    /**
+     * One event in the data file, with ISO dates. The room and time
+     * are present only for a SCHEDULED event. Rescheduling history
+     * records previous reservations and attendance responses.
+     * Files before version 3 have no history.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record EventJson(String id, String title, List<String> inviteeIds, String firstDay, String lastDay,
                      int durationMinutes, Set<RoomFeature> requiredFeatures, int minimumAttendance,
                      EventStatus status, Map<String, AttendanceResponse> responses,
-                     String roomId, IntervalJson slot, List<Object> history) {
+                     String roomId, IntervalJson slot,
+                     List<ReschedulingHistoryJson> history) {
     }
 }
