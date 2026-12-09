@@ -19,6 +19,9 @@ Only FR-06 and FR-07 were tracked as GitHub issues in P2. FR-04, FR-05 and FR-08
 - **CR-02 tests.** `EventReschedulingTest` (11), `ReplacementSuggestionTest` (14), `ReplacementPreviewTest` (25), `ReschedulingPersistenceTest` (9) and `CampusPlanCliReschedulingAcceptanceTest` (16). Adds 75 automated tests, bringing the CR-02 branch total to 554 passing tests. Manual acceptance testing also verified the complete replacement workflow and P2 migration.
 - **CR-02 documents.** Updated `requirements-p3.md` and its PDF with change-impact analysis, UC-17 and UC-18, 40 acceptance criteria, persistence approach and ADR-007. Updated `traceability.csv` with 47 FR-10 entries covering all 75 new tests. Updated the architecture, pattern catalogue, README and test strategy.
 
+- **FR-11 handover documents.** `user_guide.pdf` (setup, every menu option 0 to 25, data files, migration and troubleshooting, with real output), `change_impact.pdf` (impact of both change requests by layer, contract changes, migration and risk-based regression evidence), `known_issues.csv` (18 entries with severity, workaround and status, including the open P2 gaps D1 to D4) and `final_retrospective.pdf` (P1 to P3, review of the P2 actions, lessons). Markdown sources are kept next to each PDF.
+- **FR-11 traceability.** Six FR-11 rows in `traceability.csv` replace the planned row: repeatable build (554 tests passing with `./mvnw verify`), integrated manual run, error handling, user guide, known issues and change impact.
+
 ### Changed
 
 - **Data file format version 3.** Adds a `closures` list and a rescheduling `history` list on every event. Each confirmed replacement records the previous room, reservation interval and attendance responses. Version 1 and 2 files load without edits, with empty closures and history, and the original is copied to `campusplan.json.v1-backup` or `.v2-backup` before the first save over it. A failed backup saves nothing.
