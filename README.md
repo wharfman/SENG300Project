@@ -169,6 +169,8 @@ If a save fails, for example because the folder is read-only, the change is not 
 
 ## Known limitations
 
+The full list, with severity, workaround and status for each item, is in [docs/known_issues.csv](docs/known_issues.csv). Step-by-step instructions for every menu option are in [docs/user_guide.pdf](docs/user_guide.pdf).
+
 - **Replacement planning constraints.** Rescheduling retains the original invitees, duration, required features, minimum attendance and date window. These planning details cannot be edited for a scheduled event.
 - **Replacement preview validity.** If the original event or proposed replacement consequences change before confirmation, a new preview is required.
 - **No real notifications.** Attendance responses are reset when a replacement changes the date or time, but no emails or other notifications are sent.
@@ -209,7 +211,8 @@ src/main/java/       Application source, by layer
 src/main/resources/  Built-in room catalogue and bundled sample datasets (seed/)
 src/test/java/       Tests, same package structure as src/main/java
 sample-data/         Sample datasets (one where a meeting can be scheduled, one where none can) and the retained P2 file
-docs/                Requirements, design, plan, pattern catalogue, changelog, traceability.csv, test-report/, release.txt
+docs/                Requirements, design, plan, pattern catalogue, changelog, traceability.csv, test-report/, release.txt,
+                     user guide, change-impact report, known_issues.csv, final retrospective
 data/                Created at runtime for the data file (not committed)
 pom.xml              Maven build file
 ```
