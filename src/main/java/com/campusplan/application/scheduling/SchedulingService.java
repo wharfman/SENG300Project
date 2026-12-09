@@ -126,7 +126,37 @@ public class SchedulingService {
                     + event.id() + " is " + event.status() + ".");
         }
 
-        Schedule schedule = snapshot();
+        return generateSuggestions(event, snapshot());
+    }
+
+    /**
+     * Generates replacement suggestions for a scheduled event,
+     * excluding its own reservation and attendance commitments.
+     *
+     * @param eventId ID of the scheduled event
+     * @return ranked replacement suggestions and rejection counts
+     * @throws ValidationException if the event is unknown or not scheduled
+     */
+    public SuggestionResult suggestReplacements(String eventId) {
+        Event event = find(eventId);
+
+        if (event.status() != EventStatus.SCHEDULED) {
+            throw new ValidationException(
+                    "Only SCHEDULED events can get replacement suggestions; event "
+                            + event.id() + " is " + event.status() + ".");
+        }
+
+        return generateSuggestions(event, snapshotExcluding(event.id()));
+    }
+
+    /**
+     * Generates ranked suggestions using the supplied scheduling snapshot.
+     *
+     * @param event    the event being planned
+     * @param schedule the existing reservations, availability and closures
+     * @return ranked suggestions and rejection counts
+     */
+    private SuggestionResult generateSuggestions(Event event, Schedule schedule) {
         Map<String, Room> roomsById = new LinkedHashMap<>();
         rooms.findAll().forEach(room -> roomsById.put(room.id(), room));
         int invitees = event.details().inviteeIds().size();
@@ -136,6 +166,9 @@ public class SchedulingService {
         int rejectedForAttendance = 0;
         for (AvailabilityInterval slot : slots(event.details())) {
             for (Room room : roomsById.values()) {
+                if (event.status() == EventStatus.SCHEDULED && room.id().equals(event.roomId()) && slot.equals(event.slot())) {
+                    continue;
+                }
                 if (roomFailure(event, room, slot, schedule).isPresent()) {
                     rejectedForRoom++;
                     continue;
