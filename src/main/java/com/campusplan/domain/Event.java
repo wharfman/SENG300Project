@@ -11,6 +11,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * An event being planned. Every invitee has exactly one response, listed in invitee order.
@@ -25,12 +27,29 @@ import java.util.Set;
  * @param responses each invitee's reply, keyed by student ID
  * @param roomId    reserved room, set only when SCHEDULED, otherwise null
  * @param slot      reserved date and time, set only when SCHEDULED, otherwise null
+ * @param history   previous reservations and responses, in rescheduling order
  */
-public record Event(String id, EventDetails details, EventStatus status,
-                    Map<String, AttendanceResponse> responses, String roomId, AvailabilityInterval slot) {
+public record Event(String id, EventDetails details, EventStatus status, Map<String, AttendanceResponse> responses, String roomId, AvailabilityInterval slot, List<ReschedulingHistoryEntry> history) {
 
     /**
-     * Creates an event with no room or time, for any status other than SCHEDULED.
+     * Creates an event with no rescheduling history.
+     *
+     * @param id        generated identifier, never blank
+     * @param details   the planning fields
+     * @param status    where the event is in its life cycle
+     * @param responses each invitee's reply, keyed by student ID
+     * @param roomId    reserved room, set only when SCHEDULED
+     * @param slot      reserved date and time, set only when SCHEDULED
+     * @throws ValidationException if a field is missing, the responses do not match the invitees,
+     *                             or the room and time do not match the status
+     */
+    public Event(String id, EventDetails details, EventStatus status, Map<String, AttendanceResponse> responses, String roomId, AvailabilityInterval slot) {
+        this(id, details, status, responses, roomId, slot, List.of());
+    }
+
+    /**
+     * Creates an event with no room, time or rescheduling history,
+     * for any status other than SCHEDULED.
      *
      * @param id        generated identifier, never blank
      * @param details   the planning fields
@@ -40,7 +59,7 @@ public record Event(String id, EventDetails details, EventStatus status,
      *                             or the status is SCHEDULED
      */
     public Event(String id, EventDetails details, EventStatus status, Map<String, AttendanceResponse> responses) {
-        this(id, details, status, responses, null, null);
+        this(id, details, status, responses, null, null, List.of());
     }
 
     /**
@@ -73,6 +92,19 @@ public record Event(String id, EventDetails details, EventStatus status,
             ordered.put(invitee, responses.get(invitee));
         }
         responses = Collections.unmodifiableMap(ordered);
+
+        if (history == null || history.stream().anyMatch(Objects::isNull)) {
+            throw new ValidationException("Event history must be valid.");
+        }
+
+        for (ReschedulingHistoryEntry entry : history) {
+            if (!entry.responses().keySet().equals(Set.copyOf(details.inviteeIds()))) {
+                throw new ValidationException(
+                        "Historical responses must match the event invitees.");
+            }
+        }
+
+        history = List.copyOf(history);
     }
 
     /**
@@ -107,7 +139,7 @@ public record Event(String id, EventDetails details, EventStatus status,
         }
         Map<String, AttendanceResponse> kept = pending(newDetails);
         kept.replaceAll((invitee, pending) -> responses.getOrDefault(invitee, pending));
-        return new Event(id, newDetails, status, kept);
+        return new Event(id, newDetails, status, kept, null, null, history);
     }
 
     /**
@@ -126,7 +158,7 @@ public record Event(String id, EventDetails details, EventStatus status,
         if (status != EventStatus.DRAFT) {
             throw new ValidationException("Only DRAFT events can be scheduled; event " + id + " is " + status + ".");
         }
-        return new Event(id, details, EventStatus.SCHEDULED, responses, room, time);
+        return new Event(id, details, EventStatus.SCHEDULED, responses, room, time, history);
     }
 
     /**
@@ -140,7 +172,7 @@ public record Event(String id, EventDetails details, EventStatus status,
         if (status != EventStatus.SCHEDULED) {
             throw new ValidationException("Only SCHEDULED events can be cancelled; event " + id + " is " + status + ".");
         }
-        return new Event(id, details, EventStatus.CANCELLED, responses);
+        return new Event(id, details, EventStatus.CANCELLED, responses, null, null, history);
     }
 
     /**
@@ -173,7 +205,7 @@ public record Event(String id, EventDetails details, EventStatus status,
         Map<String, AttendanceResponse> updated = new LinkedHashMap<>(responses);
         updated.put(studentId, response);
 
-        return new Event(id, details, status, updated, roomId, slot);
+        return new Event(id, details, status, updated, roomId, slot, history);
     }
 
     /**
@@ -187,4 +219,43 @@ public record Event(String id, EventDetails details, EventStatus status,
         details.inviteeIds().forEach(invitee -> responses.put(invitee, AttendanceResponse.PENDING));
         return responses;
     }
+
+
+    /**
+     * Returns a replacement plan while preserving the previous
+     * reservation and responses in rescheduling history.
+     *
+     * @param room the replacement room
+     * @param time the replacement date and time
+     * @return the rescheduled event
+     */
+    public Event reschedule(String room, AvailabilityInterval time) {
+        if (status != EventStatus.SCHEDULED) {
+            throw new ValidationException(
+                    "Only SCHEDULED events can be rescheduled.");
+        }
+
+        if (room == null || room.isBlank() || time == null) {
+            throw new ValidationException(
+                    "A replacement room and time are required.");
+        }
+
+        if (roomId.equals(room) && slot.equals(time)) {
+            throw new ValidationException(
+                    "The replacement must differ from the current plan.");
+        }
+
+        List<ReschedulingHistoryEntry> updatedHistory =
+                new ArrayList<>(history);
+
+        updatedHistory.add(
+                new ReschedulingHistoryEntry(roomId, slot, responses));
+
+        Map<String, AttendanceResponse> updatedResponses =
+                slot.equals(time) ? responses : pending(details);
+
+        return new Event(id, details, EventStatus.SCHEDULED,
+                updatedResponses, room, time, updatedHistory);
+    }
+
 }
