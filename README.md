@@ -1,6 +1,6 @@
 # CampusPlan SENG 300 Project
 
-CampusPlan is a menu-driven command-line application that helps a student society organizer plan study sessions, meetings and workshops. In release P1 the organizer can manage students, browse and filter the room catalogue, record each student's availability, and create and edit draft events. In release P2 the organizer can also get the top five rooms and times for a draft event, with who can and can't attend, schedule the event in one of them, and cancel a scheduled event. The organizer can record attendance responses, view eligible participant counts separately from attendance responses, filter events by date and status, view event details, export event rosters as CSV files, and undo and redo changes. In release P3 the organizer can record room closures: a closed room isn't booked or accepted for that time, and scheduled events in it are flagged `NEEDS_REPLAN`. Data files from P1 and P2 open without edits and are backed up before they are first saved in the new format. All data is saved to a local JSON file after every change.
+CampusPlan is a menu-driven command-line application that helps a student society organizer plan study sessions, meetings and workshops. In release P1 the organizer can manage students, browse and filter the room catalogue, record each student's availability, and create and edit draft events. In release P2 the organizer can also get the top five rooms and times for a draft event, with who can and can't attend, schedule the event in one of them, and cancel a scheduled event. The organizer can record attendance responses, view eligible participant counts separately from attendance responses, filter events by date and status, view event details, export event rosters as CSV files, and undo and redo changes. In release P3 the organizer can record room closures, identify scheduled events that need replanning, preview and confirm replacement reservations, and view previous reservations and attendance responses in rescheduling history. Replacement plans preserve the original event identity and planning constraints. Data files from P1 and P2 open without edits and are backed up before they are first saved in the new format. All data is saved to a local JSON file after every successful change.
 
 ## Prerequisites
 
@@ -42,8 +42,10 @@ The main menu:
 | 16 | Cancel a scheduled event. It shows the event and asks you to type `YES`; anything else leaves it as it was. A cancelled event keeps its responses, frees its room, and can't be scheduled again. |
 | 17 | Record an invitee's attendance response for a scheduled event (PENDING, ACCEPTED or DECLINED). Accepting requires the event's room to be open for its whole time, full availability and no overlapping accepted event. Changing a response to PENDING or DECLINED releases the attendance commitment. |
 | 18 | Export an event roster as a UTF-8 CSV file. Enter the event ID and destination filename. Includes student IDs, names, emails and attendance responses. Existing files are not overwritten. |
-| 19-20 | Undo the last change, or redo the last undone change. Every successful change made in this session can be undone, newest first (adding or editing students, availability and events, scheduling and cancelling, recording responses, and adding or removing room closures). Undoing scheduling makes the event a draft again and frees the room. Making a new change after an undo means the undone change can no longer be redone. Exports, viewing and rejected input are not changes, so they are never undone. The result is saved straight away. |
+| 19-20 | Undo the last change, or redo the last undone change. Every successful change made in this session can be undone, newest first (adding or editing students, availability and events, scheduling and cancelling, recording responses, adding or removing room closures, and confirming replacement plans). Undoing initial scheduling restores the draft and frees the room. Undoing a replacement restores the previous reservation, attendance responses and rescheduling history. Making a new change after an undo clears redo. Exports, viewing, previews and rejected input are not changes. The result is saved straight away. |
 | 21-23 | Add, remove and list room closures. See [Room closures](#room-closures) below. |
+| 24 | Reschedule a scheduled event. Shows replacement suggestions using the original planning constraints, previews the selected replacement and requires `YES` before confirmation. |
+| 25 | View rescheduling history. Shows previous reservations and attendance responses in chronological order, followed by the current event status and reservation when applicable. Nothing is changed. |
 | 0 | Quit. Everything is already saved. |
 
 Errors are printed as one `Error:` line and the menu is shown again; a rejected action never changes saved data.
@@ -57,6 +59,48 @@ A closure records that a room can't be used at a certain time, for example becau
 - **List (23).** Every closure by room, date and time, with the events it affects.
 
 While a room is closed, it is not suggested or scheduled for any time that overlaps the closure, and nobody can accept an event booked there at that time. Nothing already arranged changes: the event stays `SCHEDULED` and keeps its room and every response, and its accepted invitees can't accept anything else at that time. The `NEEDS_REPLAN` flag is worked out from the current closures each time, so removing the last overlapping closure or cancelling the event clears it straight away. Adding and removing closures can be undone.
+
+An organizer can resolve a flagged event by confirming a replacement reservation through option 24. The original reservation and attendance responses remain recorded until the replacement is successfully confirmed.
+
+### Rescheduling events
+
+Any SCHEDULED event can be rescheduled, including events flagged NEEDS_REPLAN.
+
+1. Select option 24.
+2. Enter the event ID, for example `E001`.
+3. Review the current reservation and available replacement suggestions.
+4. Select a replacement by number, or leave the selection blank to return without changing anything.
+5. Review the replacement preview, including the old and proposed room and time, eligible students, students losing eligibility and attendance responses that would reset.
+6. Type `YES` to confirm. Any other response discards the preview without changing the event.
+
+Replacement suggestions use the event's original invitees, duration, required room features, minimum attendance and date window. The current room and time combination is excluded. Only the event's own reservation and accepted commitments are ignored when evaluating alternatives. All other conflicts and room closures still apply.
+
+If no replacement qualifies, CampusPlan explains why and leaves the original event unchanged. The organizer can keep the event or cancel it through option 16.
+
+Attendance responses are handled as follows:
+
+| Replacement type | Result |
+|---|---|
+| Room-only change | All attendance responses are preserved. |
+| Date or time change | Every attendance response becomes PENDING. |
+| Discarded preview | Nothing changes. |
+| Failed confirmation | Nothing changes. |
+
+Confirmation checks the replacement again using current data. If the original event or the proposed replacement consequences have changed, the organizer must obtain a new preview.
+
+A successful replacement keeps the original event ID, planning details and SCHEDULED status. The previous reservation and all previous attendance responses are saved in rescheduling history.
+
+### Viewing rescheduling history
+
+1. Select option 25.
+2. Enter the event ID.
+3. Review the previous reservations and their attendance responses.
+
+History entries are displayed in chronological order and cannot be edited. Previous reservations do not occupy rooms or create attendance commitments.
+
+Rescheduling history remains available after subsequent replacements, cancellation and application restart.
+
+Option 19 undoes a confirmed replacement, restoring the complete previous event. Option 20 redoes the replacement. An event restored by undo may still be flagged NEEDS_REPLAN if its original room is closed.
 
 ### Exporting an event roster
 
@@ -83,6 +127,8 @@ not modify saved application data. Existing files are not overwritten.
 The `data/` folder is in `.gitignore`, so personal data is never committed.
 
 The data file holds a `formatVersion` number (currently `3`) and one list each of rooms, students, availability, room closures and events. A scheduled event also has a `roomId` and a `slot` (date, start and end), and every event has a rescheduling `history` list. Version 1 and 2 files from P1 and P2 still load without edits, with no closures and empty history. Before the first save over one of them, the original is copied to `campusplan.json.v1-backup` or `campusplan.json.v2-backup` (an existing backup is never replaced), and the file is then saved as version 3. If the backup can't be made, nothing is saved. Dates are stored as `YYYY-MM-DD` and times as `HH:MM`, with no time zone. Saving writes a temporary file and then replaces the data file, so the file is never left half-written.
+
+Each successful replacement appends the previous room ID, reservation interval and all previous attendance responses to the event's `history` list. Current reservations, current responses, room closures and rescheduling history survive restart. The undo and redo command stacks themselves are not persisted.
 
 ## Seed data
 
@@ -123,9 +169,11 @@ If a save fails, for example because the folder is read-only, the change is not 
 
 ## Known limitations
 
-- **P3 in progress.** P1 and P2 (FR-01 to FR-08) and CR-01 room closures (FR-09) are complete. CR-02 replacement plans (FR-10) are not built yet, so a flagged event can only be cancelled, or kept until its closure is removed. The rescheduling `history` in the data file is always empty until then.
+- **Replacement planning constraints.** Rescheduling retains the original invitees, duration, required features, minimum attendance and date window. These planning details cannot be edited for a scheduled event.
+- **Replacement preview validity.** If the original event or proposed replacement consequences change before confirmation, a new preview is required.
+- **No real notifications.** Attendance responses are reset when a replacement changes the date or time, but no emails or other notifications are sent.
 - **Undo history lasts one session.** Closing CampusPlan clears it, although every undo is already saved. Loading sample data at startup can't be undone.
-- **A cancelled event forgets its room and time.** Only scheduled events keep them, so viewing a cancelled event doesn't show where it was going to be.
+- **A cancelled event releases its current reservation.** Only scheduled events retain an active room and time. Previously recorded rescheduling history remains available for cancelled events.
 - **Rooms are read-only** from the app. They can only be changed by editing the JSON files.
 - **Closures can't be edited.** Remove the closure and add the corrected one.
 - **No way to delete students or events.** Physical deletion is out of scope in the brief.
@@ -142,8 +190,8 @@ CampusPlan uses a layered architecture. Each layer is a package under `com.campu
 | UI | `ui` | Menu-driven command-line interface | `CampusPlanCli`, `CorruptDataPrompt` |
 | Application | `application` | Use cases and rules that span many records, such as ID assignment, unique emails, invitees existing, protection of accepted attendance commitments when removing availability, and room closures | `StudentService`, `RoomService`, `AvailabilityService`, `EventService`, `SeedLoader`, `RosterExportService`, `ClosureService` |
 | Application | `application.command` | Undo and redo of every change (Command pattern) | `Command`, `CommandHistory`, `SaveRecordCommand` |
-| Application | `application.scheduling` | Scheduling suggestions, attendance response validation, participant eligibility and the NEEDS_REPLAN flag: the room and invitee rules (Strategy pattern) and the ranking | `SchedulingService`, `Suggestion`, `SuggestionResult`, `Schedule`, `RoomRule`, `InviteeRule` and the six rule classes |
-| Domain | `domain` | Immutable records that enforce their own rules | `Student`, `Room`, `AvailabilityInterval`, `Availability`, `RoomClosures`, `EventDetails`, `Event`, `ValidationException` |
+| Application | `application.scheduling` | Scheduling and replacement suggestions, replacement preview and confirmation, attendance response validation, participant eligibility, NEEDS_REPLAN flag, scheduling rules (Strategy pattern) and ranking | `SchedulingService`, `Suggestion`, `SuggestionResult`, `ReplacementPreview`, `Schedule`, `RoomRule`, `InviteeRule` and the six rule classes |
+| Domain | `domain` | Immutable records that enforce their own rules, including event reservations and rescheduling history | `Student`, `Room`, `AvailabilityInterval`, `Availability`, `RoomClosures`, `EventDetails`, `Event`, `ReschedulingHistoryEntry`, `ValidationException` |
 | Persistence | `persistence` | Storage interfaces and their implementations | `StudentRepository`, `RoomRepository`, `AvailabilityRepository`, `EventRepository`, `ClosureRepository`, the `InMemory*` test repositories, `JsonDataStore`, `JsonRoomRepository`, `StorageException` |
 
 Dependencies between layers:

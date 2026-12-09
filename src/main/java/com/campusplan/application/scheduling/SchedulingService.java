@@ -126,7 +126,37 @@ public class SchedulingService {
                     + event.id() + " is " + event.status() + ".");
         }
 
-        Schedule schedule = snapshot();
+        return generateSuggestions(event, snapshot());
+    }
+
+    /**
+     * Generates replacement suggestions for a scheduled event,
+     * excluding its own reservation and attendance commitments.
+     *
+     * @param eventId ID of the scheduled event
+     * @return ranked replacement suggestions and rejection counts
+     * @throws ValidationException if the event is unknown or not scheduled
+     */
+    public SuggestionResult suggestReplacements(String eventId) {
+        Event event = find(eventId);
+
+        if (event.status() != EventStatus.SCHEDULED) {
+            throw new ValidationException(
+                    "Only SCHEDULED events can get replacement suggestions; event "
+                            + event.id() + " is " + event.status() + ".");
+        }
+
+        return generateSuggestions(event, snapshotExcluding(event.id()));
+    }
+
+    /**
+     * Generates ranked suggestions using the supplied scheduling snapshot.
+     *
+     * @param event    the event being planned
+     * @param schedule the existing reservations, availability and closures
+     * @return ranked suggestions and rejection counts
+     */
+    private SuggestionResult generateSuggestions(Event event, Schedule schedule) {
         Map<String, Room> roomsById = new LinkedHashMap<>();
         rooms.findAll().forEach(room -> roomsById.put(room.id(), room));
         int invitees = event.details().inviteeIds().size();
@@ -136,6 +166,9 @@ public class SchedulingService {
         int rejectedForAttendance = 0;
         for (AvailabilityInterval slot : slots(event.details())) {
             for (Room room : roomsById.values()) {
+                if (event.status() == EventStatus.SCHEDULED && room.id().equals(event.roomId()) && slot.equals(event.slot())) {
+                    continue;
+                }
                 if (roomFailure(event, room, slot, schedule).isPresent()) {
                     rejectedForRoom++;
                     continue;
@@ -155,6 +188,146 @@ public class SchedulingService {
                 .thenComparing(Suggestion::roomId);
         List<Suggestion> top = valid.stream().sorted(ranking).limit(MAX_SUGGESTIONS).toList();
         return new SuggestionResult(top, rejectedForRoom, rejectedForAttendance);
+    }
+
+    /**
+     * Previews a replacement for a scheduled event without changing
+     * its reservation, attendance responses or rescheduling history.
+     *
+     * @param eventId ID of the scheduled event
+     * @param chosen the proposed replacement suggestion
+     * @return the validated replacement and its consequences
+     * @throws ValidationException if the replacement is invalid
+     */
+    public ReplacementPreview previewReplacement(String eventId, Suggestion chosen) {
+        Event event = find(eventId);
+
+        if (event.status() != EventStatus.SCHEDULED) {
+            throw new ValidationException(
+                    "Only SCHEDULED events can be rescheduled.");
+        }
+
+        if (chosen == null || chosen.slot() == null) {
+            throw new ValidationException(
+                    "A replacement suggestion is required.");
+        }
+
+        AvailabilityInterval slot = chosen.slot();
+
+        if (event.roomId().equals(chosen.roomId())
+                && event.slot().equals(slot)) {
+            throw new ValidationException(
+                    "The replacement must differ from the current plan.");
+        }
+
+        Room room = rooms.findAll().stream()
+                .filter(r -> r.id().equals(chosen.roomId()))
+                .findFirst()
+                .orElseThrow(() -> new ValidationException(
+                        "No room with ID " + chosen.roomId() + "."));
+
+        if (!slots(event.details()).contains(slot)) {
+            throw new ValidationException(
+                    "The replacement time does not fit the event's planning requirements.");
+        }
+
+        Schedule schedule = snapshotExcluding(event.id());
+
+        Optional<String> roomProblem =
+                roomFailure(event, room, slot, schedule);
+
+        if (roomProblem.isPresent()) {
+            throw new ValidationException(
+                    "That replacement is no longer valid: "
+                            + roomProblem.get() + ".");
+        }
+
+        Suggestion proposed = explain(event, room, slot, schedule);
+
+        if (proposed.eligibleCount() < event.details().minimumAttendance()) {
+            throw new ValidationException(
+                    "That replacement is no longer valid: only "
+                            + proposed.eligibleCount() + " of "
+                            + event.details().inviteeIds().size()
+                            + " invitees can attend, fewer than the minimum of "
+                            + event.details().minimumAttendance() + ".");
+        }
+
+        List<String> losingEligibility = event.details().inviteeIds().stream()
+                .filter(studentId -> INVITEE_RULES.stream()
+                        .allMatch(rule -> rule.check(
+                                studentId, event.slot(), schedule).isEmpty()))
+                .filter(studentId -> !proposed.eligible().contains(studentId))
+                .toList();
+
+        Map<String, AttendanceResponse> responsesToReset =
+                new LinkedHashMap<>();
+
+        if (!event.slot().equals(slot)) {
+            event.responses().forEach((studentId, response) -> {
+                if (response != AttendanceResponse.PENDING) {
+                    responsesToReset.put(studentId, response);
+                }
+            });
+        }
+
+        return new ReplacementPreview(
+                event, proposed, losingEligibility, responsesToReset);
+    }
+
+    /**
+     * Confirms a previously previewed replacement after revalidating
+     * it against the current scheduling data.
+     *
+     * The reservation, attendance responses and rescheduling history
+     * are updated together as one undoable operation.
+     *
+     * @param preview the replacement previously shown to the organizer
+     * @return the stored event with its replacement reservation
+     * @throws ValidationException if the preview is missing, outdated
+     *                             or no longer valid
+     */
+    public Event confirmReplacement(ReplacementPreview preview) {
+        if (preview == null) {
+            throw new ValidationException(
+                    "A replacement preview is required.");
+        }
+
+        Event event = find(preview.original().id());
+
+        // Do not confirm a preview if the original event has changed.
+        if (!event.equals(preview.original())) {
+            throw new ValidationException(
+                    "The event has changed since the preview. "
+                            + "Generate a new replacement preview.");
+        }
+
+        // Recheck the proposed replacement against current scheduling data.
+        ReplacementPreview current = previewReplacement(
+                event.id(), preview.proposed());
+
+        // Require another preview if the consequences have changed.
+        if (!current.equals(preview)) {
+            throw new ValidationException(
+                    "The replacement has changed since the preview. "
+                            + "Generate a new replacement preview.");
+        }
+
+        Suggestion proposed = current.proposed();
+
+        Event replacement = event.reschedule(
+                proposed.roomId(), proposed.slot());
+
+        history.run(SaveRecordCommand.replace(
+                "Reschedule event " + event.id() + " "
+                        + event.details().title()
+                        + " in " + proposed.roomId()
+                        + " on " + proposed.slot().date()
+                        + " " + proposed.slot().start()
+                        + "-" + proposed.slot().end(),
+                event, replacement, events::save));
+
+        return replacement;
     }
 
     /**
