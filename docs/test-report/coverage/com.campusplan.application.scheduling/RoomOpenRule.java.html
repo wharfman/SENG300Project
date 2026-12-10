@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>RoomOpenRule.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">CampusPlan</a> &gt; <a href="index.source.html" class="el_package">com.campusplan.application.scheduling</a> &gt; <span class="el_source">RoomOpenRule.java</span></div><h1>RoomOpenRule.java</h1><pre class="source lang-java linenums">/*
+ * RoomOpenRule.java
+ *
+ * Application-layer room rule: the room must have no closure overlapping the candidate time.
+ */
+package com.campusplan.application.scheduling;
+
+import com.campusplan.domain.AvailabilityInterval;
+import com.campusplan.domain.Event;
+import com.campusplan.domain.Room;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.stream.Collectors;
+
+/**
+ * Fails a room that is closed at any minute of the candidate time (CR-01). Overlapping closures act as their
+ * union, so every closure that overlaps is named. A time that only touches a closure passes.
+ */
+<span class="fc" id="L20">public class RoomOpenRule implements RoomRule {</span>
+
+    /** {@inheritDoc} */
+    @Override
+    public Optional&lt;String&gt; check(Event event, Room room, AvailabilityInterval slot, Schedule schedule) {
+<span class="fc" id="L25">        List&lt;AvailabilityInterval&gt; closed = schedule.closuresOverlapping(room.id(), slot);</span>
+<span class="fc bfc" id="L26" title="All 2 branches covered.">        return closed.isEmpty() ? Optional.empty() : Optional.of(&quot;room closed &quot; + times(closed));</span>
+    }
+
+    /**
+     * Formats closure times for messages, such as {@code 14:00-16:00, 15:00-17:00}.
+     *
+     * @param closures closures on one date
+     * @return their start and end times, in order
+     */
+    static String times(List&lt;AvailabilityInterval&gt; closures) {
+<span class="fc" id="L36">        return closures.stream().map(c -&gt; c.start() + &quot;-&quot; + c.end()).collect(Collectors.joining(&quot;, &quot;));</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.12.202403310830</span></div></body></html>

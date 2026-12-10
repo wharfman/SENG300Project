@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>JsonDataStore.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">CampusPlan</a> &gt; <a href="index.source.html" class="el_package">com.campusplan.persistence</a> &gt; <span class="el_source">JsonDataStore.java</span></div><h1>JsonDataStore.java</h1><pre class="source lang-java linenums">/*
  * JsonDataStore.java
  *
- * Persistence-layer file storage: keeps rooms, students, availability, and events in
- * one UTF-8 JSON file and exposes them through the repository interfaces.
+ * Persistence-layer file storage: keeps rooms, students, availability, room closures and
+ * events in one UTF-8 JSON file and exposes them through the repository interfaces.
  */
 package com.campusplan.persistence;
 
@@ -13,9 +13,11 @@ import com.campusplan.domain.Event;
 import com.campusplan.domain.EventDetails;
 import com.campusplan.domain.EventStatus;
 import com.campusplan.domain.Room;
+import com.campusplan.domain.RoomClosures;
 import com.campusplan.domain.RoomFeature;
 import com.campusplan.domain.Student;
 import com.campusplan.domain.ValidationException;
+import com.campusplan.domain.ReschedulingHistoryEntry;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -54,21 +56,24 @@ import java.util.stream.Collectors;
  *   &lt;li&gt;A save writes a temporary file and then moves it over the old one, so a failed save
  *       leaves the previous file intact. The change is also undone in memory and a
  *       {@link StorageException} is thrown.&lt;/li&gt;
+ *   &lt;li&gt;A file written by an earlier release loads without changes. Before the first save over it,
+ *       the original is copied to {@code &lt;file&gt;.v&lt;old version&gt;-backup}; if that copy fails, nothing is saved.&lt;/li&gt;
  * &lt;/ul&gt;
  */
 public class JsonDataStore {
 
     /**
-     * Version written to every data file. Version 2 adds the room and time of scheduled events;
-     * version 1 files, which have neither, still load.
+     * Version written to every data file. Version 2 adds the room and time of scheduled events.
+     * Version 3 adds room closures and each event's rescheduling history (CR-01). Version 1 and 2
+     * files still load, with no closures and empty history.
      */
-    public static final int FORMAT_VERSION = 2;
+    public static final int FORMAT_VERSION = 3;
 
     /** Oldest version that can still be loaded. */
     private static final int OLDEST_FORMAT_VERSION = 1;
 
     /** Shared Jackson mapper; thread-safe once configured. */
-<span class="fc" id="L71">    private static final ObjectMapper MAPPER = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);</span>
+<span class="fc" id="L76">    private static final ObjectMapper MAPPER = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);</span>
 
     /** The data file. */
     private final Path file;
@@ -77,24 +82,35 @@ public class JsonDataStore {
     private List&lt;Room&gt; rooms;
 
     /** Students keyed by ID, in insertion order. */
-<span class="fc" id="L80">    private final Map&lt;String, Student&gt; students = new LinkedHashMap&lt;&gt;();</span>
+<span class="fc" id="L85">    private final Map&lt;String, Student&gt; students = new LinkedHashMap&lt;&gt;();</span>
 
     /** Availability keyed by student ID, in insertion order. */
-<span class="fc" id="L83">    private final Map&lt;String, Availability&gt; availability = new LinkedHashMap&lt;&gt;();</span>
+<span class="fc" id="L88">    private final Map&lt;String, Availability&gt; availability = new LinkedHashMap&lt;&gt;();</span>
+
+    /** Room closures keyed by room ID, in insertion order. */
+<span class="fc" id="L91">    private final Map&lt;String, RoomClosures&gt; closures = new LinkedHashMap&lt;&gt;();</span>
 
     /** Events keyed by ID, in insertion order. */
-<span class="fc" id="L86">    private final Map&lt;String, Event&gt; events = new LinkedHashMap&lt;&gt;();</span>
+<span class="fc" id="L94">    private final Map&lt;String, Event&gt; events = new LinkedHashMap&lt;&gt;();</span>
+
+    /**
+     * Format version of the loaded file while it still needs a backup before its first save in
+     * {@link #FORMAT_VERSION}; 0 once backed up, or if the file was already current or did not exist.
+     */
+    private int backupVersion;
 
     /**
      * Creates a store over already-validated data.
      *
-     * @param file the data file
-     * @param data the contents to start with
+     * @param file          the data file
+     * @param data          the contents to start with
+     * @param backupVersion version of an older file to back up before the first save, or 0
      */
-<span class="fc" id="L94">    private JsonDataStore(Path file, Contents data) {</span>
-<span class="fc" id="L95">        this.file = file;</span>
-<span class="fc" id="L96">        replaceWith(data);</span>
-<span class="fc" id="L97">    }</span>
+<span class="fc" id="L109">    private JsonDataStore(Path file, Contents data, int backupVersion) {</span>
+<span class="fc" id="L110">        this.file = file;</span>
+<span class="fc" id="L111">        this.backupVersion = backupVersion;</span>
+<span class="fc" id="L112">        replaceWith(data);</span>
+<span class="fc" id="L113">    }</span>
 
     /**
      * Opens the data file, or starts empty if it does not exist.
@@ -105,13 +121,16 @@ public class JsonDataStore {
      * @throws StorageException if the file exists but cannot be read or is corrupt; the file is left unchanged
      */
     public static JsonDataStore open(Path file, List&lt;Room&gt; catalogue) {
-<span class="fc bfc" id="L108" title="All 2 branches covered.">        if (!Files.exists(file)) {</span>
-<span class="fc" id="L109">            return new JsonDataStore(file, new Contents(catalogue, List.of(), List.of(), List.of()));</span>
+<span class="fc bfc" id="L124" title="All 2 branches covered.">        if (!Files.exists(file)) {</span>
+<span class="fc" id="L125">            return new JsonDataStore(file, new Contents(catalogue, List.of(), List.of(), List.of(), List.of()), 0);</span>
         }
-<span class="fc" id="L111">        try (InputStream in = Files.newInputStream(file)) {</span>
-<span class="fc" id="L112">            return new JsonDataStore(file, read(in, &quot;Data file &quot; + file));</span>
-<span class="nc" id="L113">        } catch (IOException e) {</span>
-<span class="nc" id="L114">            throw new StorageException(&quot;Could not read data file &quot; + file + &quot;: &quot; + e.getMessage(), e);</span>
+<span class="fc" id="L127">        try (InputStream in = Files.newInputStream(file)) {</span>
+<span class="fc" id="L128">            String source = &quot;Data file &quot; + file;</span>
+<span class="fc" id="L129">            DataFileJson json = parse(in, source);</span>
+<span class="fc bfc" id="L130" title="All 2 branches covered.">            int version = json.formatVersion() &lt; FORMAT_VERSION ? json.formatVersion() : 0;</span>
+<span class="fc" id="L131">            return new JsonDataStore(file, validate(json, source), version);</span>
+<span class="nc" id="L132">        } catch (IOException e) {</span>
+<span class="nc" id="L133">            throw new StorageException(&quot;Could not read data file &quot; + file + &quot;: &quot; + e.getMessage(), e);</span>
         }
     }
 
@@ -124,25 +143,27 @@ public class JsonDataStore {
      * @throws StorageException if the file cannot be renamed; it is then left where it was
      */
     public static Path setAside(Path file) {
-<span class="fc" id="L127">        String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern(&quot;yyyyMMdd-HHmmss&quot;));</span>
-<span class="fc" id="L128">        Path target = file.resolveSibling(file.getFileName() + &quot;.corrupt-&quot; + stamp);</span>
-<span class="pc bpc" id="L129" title="1 of 2 branches missed.">        for (int n = 2; Files.exists(target); n++) {</span>
-<span class="nc" id="L130">            target = file.resolveSibling(file.getFileName() + &quot;.corrupt-&quot; + stamp + &quot;-&quot; + n);</span>
+<span class="fc" id="L146">        String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern(&quot;yyyyMMdd-HHmmss&quot;));</span>
+<span class="fc" id="L147">        Path target = file.resolveSibling(file.getFileName() + &quot;.corrupt-&quot; + stamp);</span>
+<span class="pc bpc" id="L148" title="1 of 2 branches missed.">        for (int n = 2; Files.exists(target); n++) {</span>
+<span class="nc" id="L149">            target = file.resolveSibling(file.getFileName() + &quot;.corrupt-&quot; + stamp + &quot;-&quot; + n);</span>
         }
         try {
-<span class="fc" id="L133">            return Files.move(file, target);</span>
-<span class="nc" id="L134">        } catch (IOException e) {</span>
-<span class="nc" id="L135">            throw new StorageException(&quot;Could not set aside &quot; + file + &quot;: &quot; + e.getMessage(), e);</span>
+<span class="fc" id="L152">            return Files.move(file, target);</span>
+<span class="nc" id="L153">        } catch (IOException e) {</span>
+<span class="nc" id="L154">            throw new StorageException(&quot;Could not set aside &quot; + file + &quot;: &quot; + e.getMessage(), e);</span>
         }
     }
 
     /**
-     * Whether there are no students, availability, or events. Rooms do not count.
+     * Whether there are no students, availability, closures, or events. Rooms do not count, and neither does
+     * a room whose closures have all been removed.
      *
      * @return true if the application has no data of its own yet
      */
     public boolean isEmpty() {
-<span class="pc bpc" id="L145" title="2 of 6 branches missed.">        return students.isEmpty() &amp;&amp; availability.isEmpty() &amp;&amp; events.isEmpty();</span>
+<span class="pc bpc" id="L165" title="2 of 6 branches missed.">        return students.isEmpty() &amp;&amp; availability.isEmpty() &amp;&amp; events.isEmpty()</span>
+<span class="fc bfc" id="L166" title="All 2 branches covered.">                &amp;&amp; closures.values().stream().allMatch(c -&gt; c.intervals().isEmpty());</span>
     }
 
     /**
@@ -153,97 +174,122 @@ public class JsonDataStore {
      * @throws StorageException    if the seed data is corrupt or cannot be saved; the store is unchanged
      */
     public void loadSeed(InputStream seed) {
-<span class="fc bfc" id="L156" title="All 2 branches covered.">        if (!isEmpty()) {</span>
-<span class="fc" id="L157">            throw new ValidationException(&quot;Seed data can only be loaded into an empty application.&quot;);</span>
+<span class="fc bfc" id="L177" title="All 2 branches covered.">        if (!isEmpty()) {</span>
+<span class="fc" id="L178">            throw new ValidationException(&quot;Seed data can only be loaded into an empty application.&quot;);</span>
         }
-<span class="fc" id="L159">        Contents loaded = read(seed, &quot;Seed data&quot;);</span>
-<span class="fc" id="L160">        Contents previous = snapshot();</span>
-<span class="fc" id="L161">        replaceWith(loaded);</span>
+<span class="fc" id="L180">        Contents loaded = validate(parse(seed, &quot;Seed data&quot;), &quot;Seed data&quot;);</span>
+<span class="fc" id="L181">        Contents previous = snapshot();</span>
+<span class="fc" id="L182">        replaceWith(loaded);</span>
         try {
-<span class="fc" id="L163">            persist();</span>
-<span class="nc" id="L164">        } catch (StorageException e) {</span>
-<span class="nc" id="L165">            replaceWith(previous);</span>
-<span class="nc" id="L166">            throw e;</span>
-<span class="fc" id="L167">        }</span>
-<span class="fc" id="L168">    }</span>
+<span class="fc" id="L184">            persist();</span>
+<span class="nc" id="L185">        } catch (StorageException e) {</span>
+<span class="nc" id="L186">            replaceWith(previous);</span>
+<span class="nc" id="L187">            throw e;</span>
+<span class="fc" id="L188">        }</span>
+<span class="fc" id="L189">    }</span>
 
     /** @return the room catalogue */
     public RoomRepository rooms() {
-<span class="fc" id="L172">        return () -&gt; rooms;</span>
+<span class="fc" id="L193">        return () -&gt; rooms;</span>
     }
 
     /** @return student storage backed by this file */
     public StudentRepository students() {
-<span class="fc" id="L177">        return new StudentRepository() {</span>
+<span class="fc" id="L198">        return new StudentRepository() {</span>
             @Override
             public List&lt;Student&gt; findAll() {
-<span class="fc" id="L180">                return List.copyOf(students.values());</span>
+<span class="fc" id="L201">                return List.copyOf(students.values());</span>
             }
 
             @Override
             public Optional&lt;Student&gt; findById(String id) {
-<span class="fc" id="L185">                return Optional.ofNullable(students.get(id));</span>
+<span class="fc" id="L206">                return Optional.ofNullable(students.get(id));</span>
             }
 
             @Override
             public void save(Student student) {
-<span class="fc" id="L190">                saveInto(students, student.id(), student);</span>
-<span class="fc" id="L191">            }</span>
+<span class="fc" id="L211">                saveInto(students, student.id(), student);</span>
+<span class="fc" id="L212">            }</span>
 
             @Override
             public void delete(String id) {
-<span class="fc" id="L195">                deleteFrom(students, id);</span>
-<span class="fc" id="L196">            }</span>
+<span class="fc" id="L216">                deleteFrom(students, id);</span>
+<span class="fc" id="L217">            }</span>
         };
     }
 
     /** @return availability storage backed by this file */
     public AvailabilityRepository availability() {
-<span class="fc" id="L202">        return new AvailabilityRepository() {</span>
+<span class="fc" id="L223">        return new AvailabilityRepository() {</span>
             @Override
             public List&lt;Availability&gt; findAll() {
-<span class="fc" id="L205">                return List.copyOf(availability.values());</span>
+<span class="fc" id="L226">                return List.copyOf(availability.values());</span>
             }
 
             @Override
             public Optional&lt;Availability&gt; findByStudentId(String studentId) {
-<span class="fc" id="L210">                return Optional.ofNullable(availability.get(studentId));</span>
+<span class="fc" id="L231">                return Optional.ofNullable(availability.get(studentId));</span>
             }
 
             @Override
             public void save(Availability entry) {
-<span class="fc" id="L215">                saveInto(availability, entry.studentId(), entry);</span>
-<span class="fc" id="L216">            }</span>
+<span class="fc" id="L236">                saveInto(availability, entry.studentId(), entry);</span>
+<span class="fc" id="L237">            }</span>
 
             @Override
             public void delete(String studentId) {
-<span class="fc" id="L220">                deleteFrom(availability, studentId);</span>
-<span class="fc" id="L221">            }</span>
+<span class="fc" id="L241">                deleteFrom(availability, studentId);</span>
+<span class="fc" id="L242">            }</span>
+        };
+    }
+
+    /** @return room closure storage backed by this file */
+    public ClosureRepository closures() {
+<span class="fc" id="L248">        return new ClosureRepository() {</span>
+            @Override
+            public List&lt;RoomClosures&gt; findAll() {
+<span class="fc" id="L251">                return List.copyOf(closures.values());</span>
+            }
+
+            @Override
+            public Optional&lt;RoomClosures&gt; findByRoomId(String roomId) {
+<span class="fc" id="L256">                return Optional.ofNullable(closures.get(roomId));</span>
+            }
+
+            @Override
+            public void save(RoomClosures entry) {
+<span class="fc" id="L261">                saveInto(closures, entry.roomId(), entry);</span>
+<span class="fc" id="L262">            }</span>
+
+            @Override
+            public void delete(String roomId) {
+<span class="fc" id="L266">                deleteFrom(closures, roomId);</span>
+<span class="fc" id="L267">            }</span>
         };
     }
 
     /** @return event storage backed by this file */
     public EventRepository events() {
-<span class="fc" id="L227">        return new EventRepository() {</span>
+<span class="fc" id="L273">        return new EventRepository() {</span>
             @Override
             public List&lt;Event&gt; findAll() {
-<span class="fc" id="L230">                return List.copyOf(events.values());</span>
+<span class="fc" id="L276">                return List.copyOf(events.values());</span>
             }
 
             @Override
             public Optional&lt;Event&gt; findById(String id) {
-<span class="fc" id="L235">                return Optional.ofNullable(events.get(id));</span>
+<span class="fc" id="L281">                return Optional.ofNullable(events.get(id));</span>
             }
 
             @Override
             public void save(Event event) {
-<span class="fc" id="L240">                saveInto(events, event.id(), event);</span>
-<span class="fc" id="L241">            }</span>
+<span class="fc" id="L286">                saveInto(events, event.id(), event);</span>
+<span class="fc" id="L287">            }</span>
 
             @Override
             public void delete(String id) {
-<span class="fc" id="L245">                deleteFrom(events, id);</span>
-<span class="fc" id="L246">            }</span>
+<span class="fc" id="L291">                deleteFrom(events, id);</span>
+<span class="fc" id="L292">            }</span>
         };
     }
 
@@ -257,21 +303,21 @@ public class JsonDataStore {
      * @throws StorageException if the file cannot be written
      */
     private &lt;T&gt; void saveInto(Map&lt;String, T&gt; map, String key, T value) {
-<span class="fc bfc" id="L260" title="All 2 branches covered.">        if (value.equals(map.get(key))) {</span>
-<span class="fc" id="L261">            return; // Nothing changed, so the file is not rewritten.</span>
+<span class="fc bfc" id="L306" title="All 2 branches covered.">        if (value.equals(map.get(key))) {</span>
+<span class="fc" id="L307">            return; // Nothing changed, so the file is not rewritten.</span>
         }
-<span class="fc" id="L263">        T previous = map.put(key, value);</span>
+<span class="fc" id="L309">        T previous = map.put(key, value);</span>
         try {
-<span class="fc" id="L265">            persist();</span>
-<span class="fc" id="L266">        } catch (StorageException e) {</span>
-<span class="fc bfc" id="L267" title="All 2 branches covered.">            if (previous == null) {</span>
-<span class="fc" id="L268">                map.remove(key);</span>
+<span class="fc" id="L311">            persist();</span>
+<span class="fc" id="L312">        } catch (StorageException e) {</span>
+<span class="fc bfc" id="L313" title="All 2 branches covered.">            if (previous == null) {</span>
+<span class="fc" id="L314">                map.remove(key);</span>
             } else {
-<span class="fc" id="L270">                map.put(key, previous);</span>
+<span class="fc" id="L316">                map.put(key, previous);</span>
             }
-<span class="fc" id="L272">            throw e;</span>
-<span class="fc" id="L273">        }</span>
-<span class="fc" id="L274">    }</span>
+<span class="fc" id="L318">            throw e;</span>
+<span class="fc" id="L319">        }</span>
+<span class="fc" id="L320">    }</span>
 
     /**
      * Removes a record and writes the file; on failure the previous contents are restored.
@@ -282,44 +328,74 @@ public class JsonDataStore {
      * @throws StorageException if the file cannot be written
      */
     private &lt;T&gt; void deleteFrom(Map&lt;String, T&gt; map, String key) {
-<span class="fc bfc" id="L285" title="All 2 branches covered.">        if (!map.containsKey(key)) {</span>
-<span class="fc" id="L286">            return; // Nothing to remove, so the file is not rewritten.</span>
+<span class="fc bfc" id="L331" title="All 2 branches covered.">        if (!map.containsKey(key)) {</span>
+<span class="fc" id="L332">            return; // Nothing to remove, so the file is not rewritten.</span>
         }
         // A snapshot puts the record back in its original position if the write fails.
-<span class="fc" id="L289">        Contents previous = snapshot();</span>
-<span class="fc" id="L290">        map.remove(key);</span>
+<span class="fc" id="L335">        Contents previous = snapshot();</span>
+<span class="fc" id="L336">        map.remove(key);</span>
         try {
-<span class="fc" id="L292">            persist();</span>
-<span class="fc" id="L293">        } catch (StorageException e) {</span>
-<span class="fc" id="L294">            replaceWith(previous);</span>
-<span class="fc" id="L295">            throw e;</span>
-<span class="fc" id="L296">        }</span>
-<span class="fc" id="L297">    }</span>
+<span class="fc" id="L338">            persist();</span>
+<span class="fc" id="L339">        } catch (StorageException e) {</span>
+<span class="fc" id="L340">            replaceWith(previous);</span>
+<span class="fc" id="L341">            throw e;</span>
+<span class="fc" id="L342">        }</span>
+<span class="fc" id="L343">    }</span>
 
     /**
-     * Writes all data to a temporary file, then moves it over the data file.
+     * Writes all data to a temporary file, then moves it over the data file. A file from an earlier
+     * release is backed up first.
      *
-     * @throws StorageException if writing or moving fails; the previous data file is kept
+     * @throws StorageException if the backup, writing or moving fails; the previous data file is kept
      */
     private void persist() {
-<span class="fc" id="L305">        Path temp = file.resolveSibling(file.getFileName() + &quot;.tmp&quot;);</span>
+<span class="fc" id="L352">        backUpOlderVersion();</span>
+<span class="fc" id="L353">        Path temp = file.resolveSibling(file.getFileName() + &quot;.tmp&quot;);</span>
         try {
-<span class="pc bpc" id="L307" title="1 of 2 branches missed.">            if (file.getParent() != null) {</span>
-<span class="fc" id="L308">                Files.createDirectories(file.getParent());</span>
+<span class="pc bpc" id="L355" title="1 of 2 branches missed.">            if (file.getParent() != null) {</span>
+<span class="fc" id="L356">                Files.createDirectories(file.getParent());</span>
             }
             // writeValueAsBytes always encodes as UTF-8.
-<span class="fc" id="L311">            Files.write(temp, MAPPER.writeValueAsBytes(toJson(snapshot())));</span>
+<span class="fc" id="L359">            Files.write(temp, MAPPER.writeValueAsBytes(toJson(snapshot())));</span>
             try {
-<span class="fc" id="L313">                Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);</span>
-<span class="nc" id="L314">            } catch (AtomicMoveNotSupportedException e) {</span>
-<span class="nc" id="L315">                Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);</span>
-<span class="fc" id="L316">            }</span>
-<span class="fc" id="L317">        } catch (IOException e) {</span>
-<span class="fc" id="L318">            deleteTempQuietly(temp);</span>
-<span class="fc" id="L319">            throw new StorageException(&quot;Could not save data to &quot; + file + &quot;: &quot; + e.getMessage()</span>
+<span class="fc" id="L361">                Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);</span>
+<span class="nc" id="L362">            } catch (AtomicMoveNotSupportedException e) {</span>
+<span class="nc" id="L363">                Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);</span>
+<span class="fc" id="L364">            }</span>
+<span class="fc" id="L365">        } catch (IOException e) {</span>
+<span class="fc" id="L366">            deleteTempQuietly(temp);</span>
+<span class="fc" id="L367">            throw new StorageException(&quot;Could not save data to &quot; + file + &quot;: &quot; + e.getMessage()</span>
                     + &quot;. The previous saved data was kept.&quot;, e);
-<span class="fc" id="L321">        }</span>
-<span class="fc" id="L322">    }</span>
+<span class="fc" id="L369">        }</span>
+<span class="fc" id="L370">    }</span>
+
+    /**
+     * Copies a data file written by an earlier release to {@code &lt;file&gt;.v&lt;version&gt;-backup}, once, before it is
+     * first overwritten. An existing backup is never replaced: the new one gets a timestamp added to its name.
+     *
+     * @throws StorageException if the copy fails; the data file is not changed
+     */
+    private void backUpOlderVersion() {
+<span class="fc bfc" id="L379" title="All 2 branches covered.">        if (backupVersion == 0) {</span>
+<span class="fc" id="L380">            return;</span>
+        }
+<span class="fc" id="L382">        String name = file.getFileName() + &quot;.v&quot; + backupVersion + &quot;-backup&quot;;</span>
+<span class="fc" id="L383">        Path backup = file.resolveSibling(name);</span>
+<span class="fc bfc" id="L384" title="All 2 branches covered.">        if (Files.exists(backup)) {</span>
+<span class="fc" id="L385">            String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern(&quot;yyyyMMdd-HHmmss&quot;));</span>
+<span class="fc" id="L386">            backup = file.resolveSibling(name + &quot;-&quot; + stamp);</span>
+<span class="pc bpc" id="L387" title="1 of 2 branches missed.">            for (int n = 2; Files.exists(backup); n++) {</span>
+<span class="nc" id="L388">                backup = file.resolveSibling(name + &quot;-&quot; + stamp + &quot;-&quot; + n);</span>
+            }
+        }
+        try {
+<span class="fc" id="L392">            Files.copy(file, backup, StandardCopyOption.COPY_ATTRIBUTES);</span>
+<span class="fc" id="L393">        } catch (IOException e) {</span>
+<span class="fc" id="L394">            throw new StorageException(&quot;Could not back up &quot; + file + &quot; before saving it in the new format: &quot;</span>
+<span class="fc" id="L395">                    + e.getMessage() + &quot;. The data file was not changed.&quot;, e);</span>
+<span class="fc" id="L396">        }</span>
+<span class="fc" id="L397">        backupVersion = 0;</span>
+<span class="fc" id="L398">    }</span>
 
     /**
      * Removes a leftover temporary file, ignoring errors. Leaves anything that is not a regular file alone.
@@ -328,18 +404,18 @@ public class JsonDataStore {
      */
     private static void deleteTempQuietly(Path temp) {
         try {
-<span class="pc bpc" id="L331" title="1 of 2 branches missed.">            if (Files.isRegularFile(temp)) {</span>
-<span class="nc" id="L332">                Files.delete(temp);</span>
+<span class="pc bpc" id="L407" title="1 of 2 branches missed.">            if (Files.isRegularFile(temp)) {</span>
+<span class="nc" id="L408">                Files.delete(temp);</span>
             }
-<span class="nc" id="L334">        } catch (IOException ignored) {</span>
+<span class="nc" id="L410">        } catch (IOException ignored) {</span>
             // The next save overwrites it anyway.
-<span class="fc" id="L336">        }</span>
-<span class="fc" id="L337">    }</span>
+<span class="fc" id="L412">        }</span>
+<span class="fc" id="L413">    }</span>
 
     /** @return a copy of the current contents */
     private Contents snapshot() {
-<span class="fc" id="L341">        return new Contents(rooms, List.copyOf(students.values()),</span>
-<span class="fc" id="L342">                List.copyOf(availability.values()), List.copyOf(events.values()));</span>
+<span class="fc" id="L417">        return new Contents(rooms, List.copyOf(students.values()), List.copyOf(availability.values()),</span>
+<span class="fc" id="L418">                List.copyOf(closures.values()), List.copyOf(events.values()));</span>
     }
 
     /**
@@ -348,77 +424,106 @@ public class JsonDataStore {
      * @param data the new contents
      */
     private void replaceWith(Contents data) {
-<span class="fc" id="L351">        rooms = List.copyOf(data.rooms());</span>
-<span class="fc" id="L352">        students.clear();</span>
-<span class="fc" id="L353">        data.students().forEach(s -&gt; students.put(s.id(), s));</span>
-<span class="fc" id="L354">        availability.clear();</span>
-<span class="fc" id="L355">        data.availability().forEach(a -&gt; availability.put(a.studentId(), a));</span>
-<span class="fc" id="L356">        events.clear();</span>
-<span class="fc" id="L357">        data.events().forEach(e -&gt; events.put(e.id(), e));</span>
-<span class="fc" id="L358">    }</span>
+<span class="fc" id="L427">        rooms = List.copyOf(data.rooms());</span>
+<span class="fc" id="L428">        students.clear();</span>
+<span class="fc" id="L429">        data.students().forEach(s -&gt; students.put(s.id(), s));</span>
+<span class="fc" id="L430">        availability.clear();</span>
+<span class="fc" id="L431">        data.availability().forEach(a -&gt; availability.put(a.studentId(), a));</span>
+<span class="fc" id="L432">        closures.clear();</span>
+<span class="fc" id="L433">        data.closures().forEach(c -&gt; closures.put(c.roomId(), c));</span>
+<span class="fc" id="L434">        events.clear();</span>
+<span class="fc" id="L435">        data.events().forEach(e -&gt; events.put(e.id(), e));</span>
+<span class="fc" id="L436">    }</span>
 
     /**
-     * Parses and fully validates data in the file format.
+     * Parses data in the file format and checks its version.
      *
      * @param in     UTF-8 JSON; not closed
      * @param source what is being read, for error messages, such as &quot;Data file campusplan.json&quot;
-     * @return the validated contents
-     * @throws StorageException if the JSON is malformed, the version is unknown, or a rule is broken
+     * @return the parsed file
+     * @throws StorageException if the JSON is malformed or the version is unknown
      */
-    private static Contents read(InputStream in, String source) {
+    private static DataFileJson parse(InputStream in, String source) {
         DataFileJson json;
         try {
-<span class="fc" id="L371">            json = MAPPER.readValue(in, DataFileJson.class);</span>
-<span class="fc" id="L372">        } catch (JsonProcessingException e) {</span>
+<span class="fc" id="L449">            json = MAPPER.readValue(in, DataFileJson.class);</span>
+<span class="fc" id="L450">        } catch (JsonProcessingException e) {</span>
             // Also covers a ValidationException thrown by a record constructor during parsing.
-<span class="pc bpc" id="L374" title="1 of 2 branches missed.">            String where = e.getLocation() == null ? &quot;&quot;</span>
-<span class="fc" id="L375">                    : &quot; at line &quot; + e.getLocation().getLineNr() + &quot;, column &quot; + e.getLocation().getColumnNr();</span>
-<span class="fc" id="L376">            throw new StorageException(source + &quot; is corrupt&quot; + where + &quot;: &quot; + e.getOriginalMessage(), e);</span>
-<span class="nc" id="L377">        } catch (IOException e) {</span>
-<span class="nc" id="L378">            throw new StorageException(&quot;Could not read &quot; + source + &quot;: &quot; + e.getMessage(), e);</span>
-<span class="fc" id="L379">        }</span>
-<span class="fc bfc" id="L380" title="All 2 branches covered.">        if (json == null) {</span>
-<span class="fc" id="L381">            throw new StorageException(source + &quot; is corrupt: expected a JSON object.&quot;);</span>
+<span class="pc bpc" id="L452" title="1 of 2 branches missed.">            String where = e.getLocation() == null ? &quot;&quot;</span>
+<span class="fc" id="L453">                    : &quot; at line &quot; + e.getLocation().getLineNr() + &quot;, column &quot; + e.getLocation().getColumnNr();</span>
+<span class="fc" id="L454">            throw new StorageException(source + &quot; is corrupt&quot; + where + &quot;: &quot; + e.getOriginalMessage(), e);</span>
+<span class="nc" id="L455">        } catch (IOException e) {</span>
+<span class="nc" id="L456">            throw new StorageException(&quot;Could not read &quot; + source + &quot;: &quot; + e.getMessage(), e);</span>
+<span class="fc" id="L457">        }</span>
+<span class="fc bfc" id="L458" title="All 2 branches covered.">        if (json == null) {</span>
+<span class="fc" id="L459">            throw new StorageException(source + &quot; is corrupt: expected a JSON object.&quot;);</span>
         }
-<span class="pc bpc" id="L383" title="1 of 4 branches missed.">        if (json.formatVersion() &lt; OLDEST_FORMAT_VERSION || json.formatVersion() &gt; FORMAT_VERSION) {</span>
-<span class="fc" id="L384">            throw new StorageException(source + &quot; has unsupported format version &quot; + json.formatVersion()</span>
+<span class="pc bpc" id="L461" title="1 of 4 branches missed.">        if (json.formatVersion() &lt; OLDEST_FORMAT_VERSION || json.formatVersion() &gt; FORMAT_VERSION) {</span>
+<span class="fc" id="L462">            throw new StorageException(source + &quot; has unsupported format version &quot; + json.formatVersion()</span>
                     + &quot;; expected &quot; + OLDEST_FORMAT_VERSION + &quot; to &quot; + FORMAT_VERSION + &quot;.&quot;);
         }
+<span class="fc" id="L465">        return json;</span>
+    }
+
+    /**
+     * Converts a parsed file into domain records and checks every rule.
+     *
+     * @param json   the parsed file
+     * @param source what was read, for error messages
+     * @return the validated contents
+     * @throws StorageException if a rule is broken
+     */
+    private static Contents validate(DataFileJson json, String source) {
         try {
-<span class="fc" id="L388">            Contents data = fromJson(json);</span>
-<span class="fc" id="L389">            checkConsistent(data);</span>
-<span class="fc" id="L390">            return data;</span>
-<span class="fc" id="L391">        } catch (ValidationException | DateTimeParseException | StorageException e) {</span>
-<span class="fc" id="L392">            throw new StorageException(source + &quot; is corrupt: &quot; + e.getMessage(), e);</span>
+<span class="fc" id="L478">            Contents data = fromJson(json);</span>
+<span class="fc" id="L479">            checkConsistent(data);</span>
+<span class="fc" id="L480">            return data;</span>
+<span class="fc" id="L481">        } catch (ValidationException | DateTimeParseException | StorageException e) {</span>
+<span class="fc" id="L482">            throw new StorageException(source + &quot; is corrupt: &quot; + e.getMessage(), e);</span>
         }
     }
 
     /**
-     * Checks rules that span records: unique IDs and emails, references to existing students,
-     * and scheduled events in existing rooms.
+     * Checks rules that span records: unique IDs and emails,
+     * references to existing students, and scheduled events,
+     * closures and rescheduling history in existing rooms.
      *
      * @param data the parsed contents
      * @throws StorageException naming the first problem found
      */
     private static void checkConsistent(Contents data) {
-<span class="fc" id="L404">        JsonRoomRepository.checkUnique(data.rooms());</span>
-<span class="fc" id="L405">        Set&lt;String&gt; roomIds = data.rooms().stream().map(Room::id).collect(Collectors.toSet());</span>
-<span class="fc" id="L406">        Set&lt;String&gt; studentIds = unique(data.students(), Student::id, &quot;student ID&quot;);</span>
-<span class="fc" id="L407">        unique(data.students(), Student::email, &quot;student email&quot;);</span>
-<span class="fc" id="L408">        unique(data.availability(), Availability::studentId, &quot;availability entry for student&quot;);</span>
-<span class="fc" id="L409">        unique(data.events(), Event::id, &quot;event ID&quot;);</span>
-<span class="fc bfc" id="L410" title="All 2 branches covered.">        for (Availability entry : data.availability()) {</span>
-<span class="fc" id="L411">            requireStudent(studentIds, entry.studentId(), &quot;Availability&quot;);</span>
-<span class="fc" id="L412">        }</span>
-<span class="fc bfc" id="L413" title="All 2 branches covered.">        for (Event event : data.events()) {</span>
-<span class="fc bfc" id="L414" title="All 2 branches covered.">            for (String invitee : event.details().inviteeIds()) {</span>
-<span class="fc" id="L415">                requireStudent(studentIds, invitee, &quot;Event &quot; + event.id());</span>
-<span class="fc" id="L416">            }</span>
-<span class="fc bfc" id="L417" title="All 4 branches covered.">            if (event.roomId() != null &amp;&amp; !roomIds.contains(event.roomId())) {</span>
-<span class="fc" id="L418">                throw new StorageException(&quot;Event &quot; + event.id() + &quot; refers to unknown room &quot; + event.roomId() + &quot;.&quot;);</span>
+<span class="fc" id="L495">        JsonRoomRepository.checkUnique(data.rooms());</span>
+<span class="fc" id="L496">        Set&lt;String&gt; roomIds = data.rooms().stream().map(Room::id).collect(Collectors.toSet());</span>
+<span class="fc" id="L497">        Set&lt;String&gt; studentIds = unique(data.students(), Student::id, &quot;student ID&quot;);</span>
+<span class="fc" id="L498">        unique(data.students(), Student::email, &quot;student email&quot;);</span>
+<span class="fc" id="L499">        unique(data.availability(), Availability::studentId, &quot;availability entry for student&quot;);</span>
+<span class="fc" id="L500">        unique(data.closures(), RoomClosures::roomId, &quot;closures entry for room&quot;);</span>
+<span class="fc" id="L501">        unique(data.events(), Event::id, &quot;event ID&quot;);</span>
+<span class="fc bfc" id="L502" title="All 2 branches covered.">        for (Availability entry : data.availability()) {</span>
+<span class="fc" id="L503">            requireStudent(studentIds, entry.studentId(), &quot;Availability&quot;);</span>
+<span class="fc" id="L504">        }</span>
+<span class="fc bfc" id="L505" title="All 2 branches covered.">        for (RoomClosures entry : data.closures()) {</span>
+<span class="fc bfc" id="L506" title="All 2 branches covered.">            if (!roomIds.contains(entry.roomId())) {</span>
+<span class="fc" id="L507">                throw new StorageException(&quot;Closures refer to unknown room &quot; + entry.roomId() + &quot;.&quot;);</span>
             }
-<span class="fc" id="L420">        }</span>
-<span class="fc" id="L421">    }</span>
+<span class="fc" id="L509">        }</span>
+<span class="fc bfc" id="L510" title="All 2 branches covered.">        for (Event event : data.events()) {</span>
+<span class="fc bfc" id="L511" title="All 2 branches covered.">            for (ReschedulingHistoryEntry previous : event.history()) {</span>
+<span class="fc bfc" id="L512" title="All 2 branches covered.">                if (!roomIds.contains(previous.roomId())) {</span>
+<span class="fc" id="L513">                    throw new StorageException(</span>
+<span class="fc" id="L514">                            &quot;Rescheduling history for event &quot; + event.id()</span>
+                                    + &quot; refers to unknown room &quot;
+<span class="fc" id="L516">                                    + previous.roomId() + &quot;.&quot;);</span>
+                }
+<span class="fc" id="L518">            }</span>
+<span class="fc bfc" id="L519" title="All 2 branches covered.">            for (String invitee : event.details().inviteeIds()) {</span>
+<span class="fc" id="L520">                requireStudent(studentIds, invitee, &quot;Event &quot; + event.id());</span>
+<span class="fc" id="L521">            }</span>
+<span class="fc bfc" id="L522" title="All 4 branches covered.">            if (event.roomId() != null &amp;&amp; !roomIds.contains(event.roomId())) {</span>
+<span class="fc" id="L523">                throw new StorageException(&quot;Event &quot; + event.id() + &quot; refers to unknown room &quot; + event.roomId() + &quot;.&quot;);</span>
+            }
+<span class="fc" id="L525">        }</span>
+<span class="fc" id="L526">    }</span>
 
     /**
      * Collects keys, rejecting the first one that repeats.
@@ -431,13 +536,13 @@ public class JsonDataStore {
      * @throws StorageException if a key repeats
      */
     private static &lt;T&gt; Set&lt;String&gt; unique(List&lt;T&gt; records, Function&lt;T, String&gt; key, String what) {
-<span class="fc" id="L434">        Set&lt;String&gt; seen = new HashSet&lt;&gt;();</span>
-<span class="fc bfc" id="L435" title="All 2 branches covered.">        for (T record : records) {</span>
-<span class="fc bfc" id="L436" title="All 2 branches covered.">            if (!seen.add(key.apply(record))) {</span>
-<span class="fc" id="L437">                throw new StorageException(&quot;duplicate &quot; + what + &quot; &quot; + key.apply(record) + &quot;.&quot;);</span>
+<span class="fc" id="L539">        Set&lt;String&gt; seen = new HashSet&lt;&gt;();</span>
+<span class="fc bfc" id="L540" title="All 2 branches covered.">        for (T record : records) {</span>
+<span class="fc bfc" id="L541" title="All 2 branches covered.">            if (!seen.add(key.apply(record))) {</span>
+<span class="fc" id="L542">                throw new StorageException(&quot;duplicate &quot; + what + &quot; &quot; + key.apply(record) + &quot;.&quot;);</span>
             }
-<span class="fc" id="L439">        }</span>
-<span class="fc" id="L440">        return seen;</span>
+<span class="fc" id="L544">        }</span>
+<span class="fc" id="L545">        return seen;</span>
     }
 
     /**
@@ -449,10 +554,10 @@ public class JsonDataStore {
      * @throws StorageException if the student does not exist
      */
     private static void requireStudent(Set&lt;String&gt; studentIds, String id, String owner) {
-<span class="fc bfc" id="L452" title="All 2 branches covered.">        if (!studentIds.contains(id)) {</span>
-<span class="fc" id="L453">            throw new StorageException(owner + &quot; refers to unknown student &quot; + id + &quot;.&quot;);</span>
+<span class="fc bfc" id="L557" title="All 2 branches covered.">        if (!studentIds.contains(id)) {</span>
+<span class="fc" id="L558">            throw new StorageException(owner + &quot; refers to unknown student &quot; + id + &quot;.&quot;);</span>
         }
-<span class="fc" id="L455">    }</span>
+<span class="fc" id="L560">    }</span>
 
     /**
      * Converts the file format into domain records, validating each one.
@@ -463,25 +568,69 @@ public class JsonDataStore {
      * @throws DateTimeParseException if a date or time is malformed
      */
     private static Contents fromJson(DataFileJson json) {
-<span class="fc" id="L466">        List&lt;Availability&gt; availability = new ArrayList&lt;&gt;();</span>
-<span class="fc bfc" id="L467" title="All 2 branches covered.">        for (AvailabilityJson entry : orEmpty(json.availability())) {</span>
-<span class="fc" id="L468">            List&lt;AvailabilityInterval&gt; intervals = orEmpty(entry.intervals()).stream()</span>
-<span class="fc" id="L469">                    .map(i -&gt; new AvailabilityInterval(LocalDate.parse(i.date()),</span>
-<span class="fc" id="L470">                            LocalTime.parse(i.start()), LocalTime.parse(i.end())))</span>
-<span class="fc" id="L471">                    .toList();</span>
-<span class="fc" id="L472">            availability.add(new Availability(entry.studentId(), intervals));</span>
-<span class="fc" id="L473">        }</span>
-<span class="fc" id="L474">        List&lt;Event&gt; events = new ArrayList&lt;&gt;();</span>
-<span class="fc bfc" id="L475" title="All 2 branches covered.">        for (EventJson e : orEmpty(json.events())) {</span>
-<span class="fc" id="L476">            EventDetails details = new EventDetails(e.title(), e.inviteeIds(),</span>
-<span class="fc" id="L477">                    LocalDate.parse(e.firstDay()), LocalDate.parse(e.lastDay()),</span>
-<span class="fc" id="L478">                    e.durationMinutes(), e.requiredFeatures(), e.minimumAttendance());</span>
-<span class="fc bfc" id="L479" title="All 2 branches covered.">            AvailabilityInterval slot = e.slot() == null ? null : new AvailabilityInterval(</span>
-<span class="fc" id="L480">                    LocalDate.parse(e.slot().date()), LocalTime.parse(e.slot().start()), LocalTime.parse(e.slot().end()));</span>
-<span class="pc bpc" id="L481" title="1 of 2 branches missed.">            events.add(new Event(e.id(), details, e.status(), e.responses() == null ? Map.of() : e.responses(),</span>
-<span class="fc" id="L482">                    e.roomId(), slot));</span>
-<span class="fc" id="L483">        }</span>
-<span class="fc" id="L484">        return new Contents(orEmpty(json.rooms()), orEmpty(json.students()), availability, events);</span>
+<span class="fc" id="L571">        List&lt;Availability&gt; availability = new ArrayList&lt;&gt;();</span>
+<span class="fc bfc" id="L572" title="All 2 branches covered.">        for (AvailabilityJson entry : orEmpty(json.availability())) {</span>
+<span class="fc" id="L573">            availability.add(new Availability(entry.studentId(), intervals(entry.intervals())));</span>
+<span class="fc" id="L574">        }</span>
+<span class="fc" id="L575">        List&lt;RoomClosures&gt; closures = new ArrayList&lt;&gt;();</span>
+<span class="fc bfc" id="L576" title="All 2 branches covered.">        for (ClosureJson entry : orEmpty(json.closures())) {</span>
+<span class="fc" id="L577">            closures.add(new RoomClosures(entry.roomId(), intervals(entry.intervals())));</span>
+<span class="fc" id="L578">        }</span>
+<span class="fc" id="L579">        List&lt;Event&gt; events = new ArrayList&lt;&gt;();</span>
+<span class="fc bfc" id="L580" title="All 2 branches covered.">        for (EventJson e : orEmpty(json.events())) {</span>
+<span class="fc" id="L581">            EventDetails details = new EventDetails(e.title(), e.inviteeIds(),</span>
+<span class="fc" id="L582">                    LocalDate.parse(e.firstDay()), LocalDate.parse(e.lastDay()),</span>
+<span class="fc" id="L583">                    e.durationMinutes(), e.requiredFeatures(), e.minimumAttendance());</span>
+<span class="fc bfc" id="L584" title="All 2 branches covered.">            AvailabilityInterval slot = e.slot() == null ? null : new AvailabilityInterval(</span>
+<span class="fc" id="L585">                    LocalDate.parse(e.slot().date()), LocalTime.parse(e.slot().start()), LocalTime.parse(e.slot().end()));</span>
+<span class="fc" id="L586">            List&lt;ReschedulingHistoryEntry&gt; history = new ArrayList&lt;&gt;();</span>
+
+<span class="fc bfc" id="L588" title="All 2 branches covered.">            for (ReschedulingHistoryJson entry : orEmpty(e.history())) {</span>
+<span class="fc bfc" id="L589" title="All 4 branches covered.">                if (entry == null || entry.slot() == null) {</span>
+<span class="fc" id="L590">                    throw new ValidationException(</span>
+                            &quot;Rescheduling history requires a previous reservation.&quot;);
+                }
+
+<span class="fc" id="L594">                AvailabilityInterval previousSlot =</span>
+<span class="fc" id="L595">                        intervals(List.of(entry.slot())).get(0);</span>
+
+<span class="fc" id="L597">                history.add(new ReschedulingHistoryEntry(</span>
+<span class="fc" id="L598">                        entry.roomId(),</span>
+                        previousSlot,
+<span class="fc" id="L600">                        entry.responses()));</span>
+<span class="fc" id="L601">            }</span>
+
+<span class="fc" id="L603">            events.add(new Event(e.id(), details, e.status(),</span>
+<span class="pc bpc" id="L604" title="1 of 2 branches missed.">                    e.responses() == null ? Map.of() : e.responses(),</span>
+<span class="fc" id="L605">                    e.roomId(), slot, history));</span>
+<span class="fc" id="L606">        }</span>
+<span class="fc" id="L607">        return new Contents(orEmpty(json.rooms()), orEmpty(json.students()), availability, closures, events);</span>
+    }
+
+    /**
+     * Converts intervals from the file format, validating each one.
+     *
+     * @param json the parsed intervals, possibly null
+     * @return the domain intervals
+     * @throws ValidationException    if an interval breaks a domain rule
+     * @throws DateTimeParseException if a date or time is malformed
+     */
+    private static List&lt;AvailabilityInterval&gt; intervals(List&lt;IntervalJson&gt; json) {
+<span class="fc" id="L619">        return orEmpty(json).stream()</span>
+<span class="fc" id="L620">                .map(i -&gt; new AvailabilityInterval(LocalDate.parse(i.date()), LocalTime.parse(i.start()), LocalTime.parse(i.end())))</span>
+<span class="fc" id="L621">                .toList();</span>
+    }
+
+    /**
+     * Converts intervals into the file format.
+     *
+     * @param intervals the domain intervals
+     * @return the file representation
+     */
+    private static List&lt;IntervalJson&gt; toJson(List&lt;AvailabilityInterval&gt; intervals) {
+<span class="fc" id="L631">        return intervals.stream()</span>
+<span class="fc" id="L632">                .map(i -&gt; new IntervalJson(i.date().toString(), i.start().toString(), i.end().toString()))</span>
+<span class="fc" id="L633">                .toList();</span>
     }
 
     /**
@@ -491,20 +640,30 @@ public class JsonDataStore {
      * @return the file representation
      */
     private static DataFileJson toJson(Contents data) {
-<span class="fc" id="L494">        List&lt;AvailabilityJson&gt; availability = data.availability().stream()</span>
-<span class="fc" id="L495">                .map(a -&gt; new AvailabilityJson(a.studentId(), a.intervals().stream()</span>
-<span class="fc" id="L496">                        .map(i -&gt; new IntervalJson(i.date().toString(), i.start().toString(), i.end().toString()))</span>
-<span class="fc" id="L497">                        .toList()))</span>
-<span class="fc" id="L498">                .toList();</span>
-<span class="fc" id="L499">        List&lt;EventJson&gt; events = data.events().stream()</span>
-<span class="fc" id="L500">                .map(e -&gt; new EventJson(e.id(), e.details().title(), e.details().inviteeIds(),</span>
-<span class="fc" id="L501">                        e.details().firstDay().toString(), e.details().lastDay().toString(),</span>
-<span class="fc" id="L502">                        e.details().durationMinutes(), e.details().requiredFeatures(),</span>
-<span class="fc" id="L503">                        e.details().minimumAttendance(), e.status(), e.responses(), e.roomId(),</span>
-<span class="fc bfc" id="L504" title="All 2 branches covered.">                        e.slot() == null ? null : new IntervalJson(e.slot().date().toString(),</span>
-<span class="fc" id="L505">                                e.slot().start().toString(), e.slot().end().toString())))</span>
-<span class="fc" id="L506">                .toList();</span>
-<span class="fc" id="L507">        return new DataFileJson(FORMAT_VERSION, data.rooms(), data.students(), availability, events);</span>
+<span class="fc" id="L643">        List&lt;AvailabilityJson&gt; availability = data.availability().stream()</span>
+<span class="fc" id="L644">                .map(a -&gt; new AvailabilityJson(a.studentId(), toJson(a.intervals())))</span>
+<span class="fc" id="L645">                .toList();</span>
+<span class="fc" id="L646">        List&lt;ClosureJson&gt; closures = data.closures().stream()</span>
+<span class="fc" id="L647">                .map(c -&gt; new ClosureJson(c.roomId(), toJson(c.intervals())))</span>
+<span class="fc" id="L648">                .toList();</span>
+<span class="fc" id="L649">        List&lt;EventJson&gt; events = data.events().stream()</span>
+<span class="fc" id="L650">                .map(e -&gt; new EventJson(e.id(), e.details().title(), e.details().inviteeIds(),</span>
+<span class="fc" id="L651">                        e.details().firstDay().toString(), e.details().lastDay().toString(),</span>
+<span class="fc" id="L652">                        e.details().durationMinutes(), e.details().requiredFeatures(),</span>
+<span class="fc" id="L653">                        e.details().minimumAttendance(), e.status(), e.responses(), e.roomId(),</span>
+<span class="fc bfc" id="L654" title="All 2 branches covered.">                        e.slot() == null ? null : new IntervalJson(e.slot().date().toString(),</span>
+<span class="fc" id="L655">                                    e.slot().start().toString(), e.slot().end().toString()),</span>
+<span class="fc" id="L656">                                    e.history().stream()</span>
+<span class="fc" id="L657">                                            .map(h -&gt; new ReschedulingHistoryJson(</span>
+<span class="fc" id="L658">                                                    h.roomId(),</span>
+                                                    new IntervalJson(
+<span class="fc" id="L660">                                                            h.slot().date().toString(),</span>
+<span class="fc" id="L661">                                                            h.slot().start().toString(),</span>
+<span class="fc" id="L662">                                                            h.slot().end().toString()),</span>
+<span class="fc" id="L663">                                                    h.responses()))</span>
+<span class="fc" id="L664">                                            .toList()))</span>
+<span class="fc" id="L665">                .toList();</span>
+<span class="fc" id="L666">        return new DataFileJson(FORMAT_VERSION, data.rooms(), data.students(), availability, closures, events);</span>
     }
 
     /**
@@ -515,36 +674,56 @@ public class JsonDataStore {
      * @return the list, or an empty list
      */
     private static &lt;T&gt; List&lt;T&gt; orEmpty(List&lt;T&gt; list) {
-<span class="pc bpc" id="L518" title="1 of 2 branches missed.">        return list == null ? List.of() : list;</span>
+<span class="fc bfc" id="L677" title="All 2 branches covered.">        return list == null ? List.of() : list;</span>
     }
 
     /** Everything the store holds, as domain records. */
-<span class="fc" id="L522">    private record Contents(List&lt;Room&gt; rooms, List&lt;Student&gt; students,</span>
-                            List&lt;Availability&gt; availability, List&lt;Event&gt; events) {
-    }
-
-    /** Top-level shape of the data file. Rooms and students are written as their domain records. */
-<span class="fc" id="L527">    record DataFileJson(int formatVersion, List&lt;Room&gt; rooms, List&lt;Student&gt; students,</span>
-                        List&lt;AvailabilityJson&gt; availability, List&lt;EventJson&gt; events) {
-    }
-
-    /** One student's availability in the data file. */
-<span class="fc" id="L532">    record AvailabilityJson(String studentId, List&lt;IntervalJson&gt; intervals) {</span>
-    }
-
-    /** One availability interval in the data file, with ISO date and HH:mm times. */
-<span class="fc" id="L536">    record IntervalJson(String date, String start, String end) {</span>
+<span class="fc" id="L681">    private record Contents(List&lt;Room&gt; rooms, List&lt;Student&gt; students, List&lt;Availability&gt; availability,</span>
+                            List&lt;RoomClosures&gt; closures, List&lt;Event&gt; events) {
     }
 
     /**
-     * One event in the data file, with ISO dates. The room and time are present only for a
-     * SCHEDULED event and are left out of the file otherwise.
+     * Top-level shape of the data file. Rooms and students are written as their domain records.
+     * Files before version 3 have no closures.
+     */
+<span class="fc" id="L689">    record DataFileJson(int formatVersion, List&lt;Room&gt; rooms, List&lt;Student&gt; students,</span>
+                        List&lt;AvailabilityJson&gt; availability, List&lt;ClosureJson&gt; closures, List&lt;EventJson&gt; events) {
+    }
+
+    /** One student's availability in the data file. */
+<span class="fc" id="L694">    record AvailabilityJson(String studentId, List&lt;IntervalJson&gt; intervals) {</span>
+    }
+
+    /** One room's closures in the data file. */
+<span class="fc" id="L698">    record ClosureJson(String roomId, List&lt;IntervalJson&gt; intervals) {</span>
+    }
+
+    /** One availability interval in the data file, with ISO date and HH:mm times. */
+<span class="fc" id="L702">    record IntervalJson(String date, String start, String end) {</span>
+    }
+
+    /**
+     * A previous event reservation and its attendance responses
+     * recorded before a replacement was confirmed (CR-02).
+     */
+<span class="fc" id="L709">    record ReschedulingHistoryJson(</span>
+            String roomId,
+            IntervalJson slot,
+            Map&lt;String, AttendanceResponse&gt; responses) {
+    }
+
+    /**
+     * One event in the data file, with ISO dates. The room and time
+     * are present only for a SCHEDULED event. Rescheduling history
+     * records previous reservations and attendance responses.
+     * Files before version 3 have no history.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-<span class="fc" id="L544">    record EventJson(String id, String title, List&lt;String&gt; inviteeIds, String firstDay, String lastDay,</span>
+<span class="fc" id="L722">    record EventJson(String id, String title, List&lt;String&gt; inviteeIds, String firstDay, String lastDay,</span>
                      int durationMinutes, Set&lt;RoomFeature&gt; requiredFeatures, int minimumAttendance,
                      EventStatus status, Map&lt;String, AttendanceResponse&gt; responses,
-                     String roomId, IntervalJson slot) {
+                     String roomId, IntervalJson slot,
+                     List&lt;ReschedulingHistoryJson&gt; history) {
     }
 }
 </pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.12.202403310830</span></div></body></html>
