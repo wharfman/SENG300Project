@@ -124,26 +124,27 @@ The detailed acceptance criteria are documented in `requirements-p3.md`, with in
 
 ## Coverage
 
-`./mvnw test` writes a JaCoCo report to `target/site/jacoco/index.html`. The historical P2 reports (406 tests, 0 failures) are currently retained in `coverage/` and `reports/surefire.html`. The coverage figures below represent P2 and will be updated after final P3 integration using `./mvnw clean test surefire-report:report-only`.
+`./mvnw test` writes a JaCoCo report to `target/site/jacoco/index.html`. The P3 release reports are in `coverage/` and `reports/surefire.html`, generated with `./mvnw clean test surefire-report:report-only` on JDK 24 (Windows 11): 554 tests, 0 failures, 0 errors, 0 skipped. The figures below are from that run.
 
 | Package | Line coverage | Branch coverage |
 |---|---|---|
-| `domain` | 98.4% | 94.5% |
-| `application` | 98.2% | 89.4% |
-| `application.scheduling` | 100% | 98.2% |
+| `domain` | 97.0% | 91.0% |
+| `application` | 98.5% | 89.7% |
+| `application.scheduling` | 99.3% | 96.3% |
 | `application.command` | 100% | 100% |
-| `persistence` | 89.9% | 85.3% |
-| `ui` | 97.7% | 90.8% |
+| `persistence` | 92.1% | 89.4% |
+| `ui` | 98.0% | 91.6% |
 | `com.campusplan` (`Main`) | 0% | 0% |
 
-The whole application layer (all three packages) has 99.2% line coverage.
+The whole application layer (all three packages) has 99.0% line coverage.
 
 Uncovered code and why:
 
 - **`Main`** only wires the layers together and reads `System.in`. Each piece it calls is tested directly (`JsonDataStore`, `CorruptDataPrompt`, `CampusPlanCli`, the sample files). The full start-up path is checked by the demo run.
 - **I/O failure branches** in `JsonDataStore` and `JsonRoomRepository` (an `IOException` while reading a file that exists, or while renaming a file being set aside) need a failing disk to reach. The failed-save path that matters for AC-07.6 is tested.
-- **Null-argument guards** in domain constructors, such as a null response map or a null availability list, are defensive; the CLI never passes null.
-- **`delete` in the in-memory repositories** is only called when undoing a create. Undo of a create is tested over the real data file (`UndoRedoIntegrationTest`), not over the in-memory repositories.
+- **Null-argument guards** in domain constructors, such as a null response map, a null availability list or a null field in `ReschedulingHistoryEntry`, are defensive; the CLI never passes null.
+- **The two guards at the start of `SchedulingService.previewReplacement`** (event not SCHEDULED, no suggestion chosen) are defensive. The CLI only previews a suggestion it has just listed, and `suggestReplacements` has already rejected an event that is not SCHEDULED.
+- **`delete` in the in-memory student, availability and event repositories** is only called when undoing a create. Undo of a create is tested over the real data file (`UndoRedoIntegrationTest`), not over these in-memory repositories.
 - **`SeedLoader.NONE.load`** throws if called; the CLI never calls it, because `canLoad()` is false.
 - **`AvailabilityService.remove`** includes a defensive check of the resulting availability before rejecting a removal that overlaps an accepted commitment. The branch where full availability remains after an overlapping removal is not exercised because normal interval subtraction removes coverage within that overlap.
 

@@ -7,6 +7,7 @@
 package com.campusplan;
 
 import com.campusplan.application.AvailabilityService;
+import com.campusplan.application.ClosureService;
 import com.campusplan.application.EventService;
 import com.campusplan.application.RoomService;
 import com.campusplan.application.SeedLoader;
@@ -37,15 +38,15 @@ public final class Main {
     private static final String ROOM_CATALOGUE = &quot;/seed/rooms.json&quot;;
 
     /** Sample datasets offered when the application starts empty, by description, in the order offered. */
-<span class="nc" id="L40">    private static final Map&lt;String, String&gt; SAMPLES = new LinkedHashMap&lt;&gt;();</span>
+<span class="nc" id="L41">    private static final Map&lt;String, String&gt; SAMPLES = new LinkedHashMap&lt;&gt;();</span>
 
     static {
-<span class="nc" id="L43">        SAMPLES.put(&quot;Sample data where a meeting can be scheduled&quot;, &quot;/seed/campusplan-sample.json&quot;);</span>
-<span class="nc" id="L44">        SAMPLES.put(&quot;Sample data where no meeting can be scheduled&quot;, &quot;/seed/campusplan-no-suggestion.json&quot;);</span>
+<span class="nc" id="L44">        SAMPLES.put(&quot;Sample data where a meeting can be scheduled&quot;, &quot;/seed/campusplan-sample.json&quot;);</span>
+<span class="nc" id="L45">        SAMPLES.put(&quot;Sample data where no meeting can be scheduled&quot;, &quot;/seed/campusplan-no-suggestion.json&quot;);</span>
     }
 
     /** Data file used when no path is given on the command line. */
-<span class="nc" id="L48">    private static final Path DEFAULT_DATA_FILE = Path.of(&quot;data&quot;, &quot;campusplan.json&quot;);</span>
+<span class="nc" id="L49">    private static final Path DEFAULT_DATA_FILE = Path.of(&quot;data&quot;, &quot;campusplan.json&quot;);</span>
 
     /** Prevents instantiation. */
     private Main() {
@@ -59,33 +60,34 @@ public final class Main {
      * @param args optional path of the data file; defaults to {@code data/campusplan.json}
      */
     public static void main(String[] args) {
-<span class="nc bnc" id="L62" title="All 2 branches missed.">        Path dataFile = args.length &gt; 0 ? Path.of(args[0]) : DEFAULT_DATA_FILE;</span>
-<span class="nc" id="L63">        BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));</span>
+<span class="nc bnc" id="L63" title="All 2 branches missed.">        Path dataFile = args.length &gt; 0 ? Path.of(args[0]) : DEFAULT_DATA_FILE;</span>
+<span class="nc" id="L64">        BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));</span>
         JsonDataStore store;
         try {
-<span class="nc" id="L66">            List&lt;Room&gt; catalogue = JsonRoomRepository.fromResource(ROOM_CATALOGUE).findAll();</span>
-<span class="nc" id="L67">            store = openOrRecover(dataFile, catalogue, in);</span>
-<span class="nc" id="L68">        } catch (StorageException e) {</span>
-<span class="nc" id="L69">            System.err.println(&quot;Error: &quot; + e.getMessage());</span>
-<span class="nc" id="L70">            System.exit(1);</span>
-<span class="nc" id="L71">            return; // unreachable, but lets the compiler see that store is assigned below</span>
-<span class="nc" id="L72">        }</span>
-<span class="nc bnc" id="L73" title="All 2 branches missed.">        if (store == null) {</span>
-<span class="nc" id="L74">            System.exit(1);</span>
-<span class="nc" id="L75">            return;</span>
+<span class="nc" id="L67">            List&lt;Room&gt; catalogue = JsonRoomRepository.fromResource(ROOM_CATALOGUE).findAll();</span>
+<span class="nc" id="L68">            store = openOrRecover(dataFile, catalogue, in);</span>
+<span class="nc" id="L69">        } catch (StorageException e) {</span>
+<span class="nc" id="L70">            System.err.println(&quot;Error: &quot; + e.getMessage());</span>
+<span class="nc" id="L71">            System.exit(1);</span>
+<span class="nc" id="L72">            return; // unreachable, but lets the compiler see that store is assigned below</span>
+<span class="nc" id="L73">        }</span>
+<span class="nc bnc" id="L74" title="All 2 branches missed.">        if (store == null) {</span>
+<span class="nc" id="L75">            System.exit(1);</span>
+<span class="nc" id="L76">            return;</span>
         }
-<span class="nc" id="L77">        System.out.println(&quot;Data file: &quot; + dataFile.toAbsolutePath());</span>
+<span class="nc" id="L78">        System.out.println(&quot;Data file: &quot; + dataFile.toAbsolutePath());</span>
 
         // One history for the whole session, so undo and redo cover changes made by every service.
-<span class="nc" id="L80">        CommandHistory history = new CommandHistory();</span>
-<span class="nc" id="L81">        StudentService students = new StudentService(store.students(), history);</span>
-<span class="nc" id="L82">        new CampusPlanCli(students,</span>
-<span class="nc" id="L83">                new RoomService(store.rooms()),</span>
-<span class="nc" id="L84">                new AvailabilityService(store.availability(), students, store.events(), history),</span>
-<span class="nc" id="L85">                new EventService(store.events(), students, history),</span>
-<span class="nc" id="L86">                new SchedulingService(store.events(), store.rooms(), store.availability(), history),</span>
-<span class="nc" id="L87">                seedLoader(store), history, in, System.out).run();</span>
-<span class="nc" id="L88">    }</span>
+<span class="nc" id="L81">        CommandHistory history = new CommandHistory();</span>
+<span class="nc" id="L82">        StudentService students = new StudentService(store.students(), history);</span>
+<span class="nc" id="L83">        new CampusPlanCli(students,</span>
+<span class="nc" id="L84">                new RoomService(store.rooms()),</span>
+<span class="nc" id="L85">                new AvailabilityService(store.availability(), students, store.events(), history),</span>
+<span class="nc" id="L86">                new EventService(store.events(), students, history),</span>
+<span class="nc" id="L87">                new SchedulingService(store.events(), store.rooms(), store.availability(), store.closures(), history),</span>
+<span class="nc" id="L88">                new ClosureService(store.closures(), store.rooms(), store.events(), history),</span>
+<span class="nc" id="L89">                seedLoader(store), history, in, System.out).run();</span>
+<span class="nc" id="L90">    }</span>
 
     /**
      * Opens the data file. If it cannot be loaded, asks the operator whether to set it aside and start empty.
@@ -98,14 +100,14 @@ public final class Main {
      */
     private static JsonDataStore openOrRecover(Path dataFile, List&lt;Room&gt; catalogue, BufferedReader in) {
         try {
-<span class="nc" id="L101">            return JsonDataStore.open(dataFile, catalogue);</span>
-<span class="nc" id="L102">        } catch (StorageException e) {</span>
-<span class="nc bnc" id="L103" title="All 2 branches missed.">            if (!new CorruptDataPrompt(in, System.out).askToSetAside(e.getMessage(), dataFile)) {</span>
-<span class="nc" id="L104">                return null;</span>
+<span class="nc" id="L103">            return JsonDataStore.open(dataFile, catalogue);</span>
+<span class="nc" id="L104">        } catch (StorageException e) {</span>
+<span class="nc bnc" id="L105" title="All 2 branches missed.">            if (!new CorruptDataPrompt(in, System.out).askToSetAside(e.getMessage(), dataFile)) {</span>
+<span class="nc" id="L106">                return null;</span>
             }
-<span class="nc" id="L106">            Path aside = JsonDataStore.setAside(dataFile);</span>
-<span class="nc" id="L107">            System.out.println(&quot;Moved the old data file to &quot; + aside.toAbsolutePath());</span>
-<span class="nc" id="L108">            return JsonDataStore.open(dataFile, catalogue);</span>
+<span class="nc" id="L108">            Path aside = JsonDataStore.setAside(dataFile);</span>
+<span class="nc" id="L109">            System.out.println(&quot;Moved the old data file to &quot; + aside.toAbsolutePath());</span>
+<span class="nc" id="L110">            return JsonDataStore.open(dataFile, catalogue);</span>
         }
     }
 
@@ -116,29 +118,29 @@ public final class Main {
      * @return a loader over {@link #SAMPLES}
      */
     private static SeedLoader seedLoader(JsonDataStore store) {
-<span class="nc" id="L119">        return new SeedLoader() {</span>
+<span class="nc" id="L121">        return new SeedLoader() {</span>
             @Override
             public boolean canLoad() {
-<span class="nc" id="L122">                return store.isEmpty();</span>
+<span class="nc" id="L124">                return store.isEmpty();</span>
             }
 
             @Override
             public List&lt;String&gt; datasets() {
-<span class="nc" id="L127">                return List.copyOf(SAMPLES.keySet());</span>
+<span class="nc" id="L129">                return List.copyOf(SAMPLES.keySet());</span>
             }
 
             @Override
             public void load(String dataset) {
-<span class="nc" id="L132">                String resource = SAMPLES.get(dataset);</span>
-<span class="nc bnc" id="L133" title="All 2 branches missed.">                try (InputStream seed = resource == null ? null : Main.class.getResourceAsStream(resource)) {</span>
-<span class="nc bnc" id="L134" title="All 2 branches missed.">                    if (seed == null) {</span>
-<span class="nc" id="L135">                        throw new StorageException(&quot;Sample data not found: &quot; + dataset);</span>
+<span class="nc" id="L134">                String resource = SAMPLES.get(dataset);</span>
+<span class="nc bnc" id="L135" title="All 2 branches missed.">                try (InputStream seed = resource == null ? null : Main.class.getResourceAsStream(resource)) {</span>
+<span class="nc bnc" id="L136" title="All 2 branches missed.">                    if (seed == null) {</span>
+<span class="nc" id="L137">                        throw new StorageException(&quot;Sample data not found: &quot; + dataset);</span>
                     }
-<span class="nc" id="L137">                    store.loadSeed(seed);</span>
-<span class="nc" id="L138">                } catch (IOException e) {</span>
-<span class="nc" id="L139">                    throw new StorageException(&quot;Could not read sample data: &quot; + e.getMessage(), e);</span>
-<span class="nc" id="L140">                }</span>
-<span class="nc" id="L141">            }</span>
+<span class="nc" id="L139">                    store.loadSeed(seed);</span>
+<span class="nc" id="L140">                } catch (IOException e) {</span>
+<span class="nc" id="L141">                    throw new StorageException(&quot;Could not read sample data: &quot; + e.getMessage(), e);</span>
+<span class="nc" id="L142">                }</span>
+<span class="nc" id="L143">            }</span>
         };
     }
 }

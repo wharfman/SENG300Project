@@ -11,6 +11,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * An event being planned. Every invitee has exactly one response, listed in invitee order.
@@ -25,12 +27,29 @@ import java.util.Set;
  * @param responses each invitee's reply, keyed by student ID
  * @param roomId    reserved room, set only when SCHEDULED, otherwise null
  * @param slot      reserved date and time, set only when SCHEDULED, otherwise null
+ * @param history   previous reservations and responses, in rescheduling order
  */
-public record Event(String id, EventDetails details, EventStatus status,
-                    Map&lt;String, AttendanceResponse&gt; responses, String roomId, AvailabilityInterval slot) {
+public record Event(String id, EventDetails details, EventStatus status, Map&lt;String, AttendanceResponse&gt; responses, String roomId, AvailabilityInterval slot, List&lt;ReschedulingHistoryEntry&gt; history) {
 
     /**
-     * Creates an event with no room or time, for any status other than SCHEDULED.
+     * Creates an event with no rescheduling history.
+     *
+     * @param id        generated identifier, never blank
+     * @param details   the planning fields
+     * @param status    where the event is in its life cycle
+     * @param responses each invitee's reply, keyed by student ID
+     * @param roomId    reserved room, set only when SCHEDULED
+     * @param slot      reserved date and time, set only when SCHEDULED
+     * @throws ValidationException if a field is missing, the responses do not match the invitees,
+     *                             or the room and time do not match the status
+     */
+    public Event(String id, EventDetails details, EventStatus status, Map&lt;String, AttendanceResponse&gt; responses, String roomId, AvailabilityInterval slot) {
+<span class="fc" id="L47">        this(id, details, status, responses, roomId, slot, List.of());</span>
+<span class="fc" id="L48">    }</span>
+
+    /**
+     * Creates an event with no room, time or rescheduling history,
+     * for any status other than SCHEDULED.
      *
      * @param id        generated identifier, never blank
      * @param details   the planning fields
@@ -40,8 +59,8 @@ public record Event(String id, EventDetails details, EventStatus status,
      *                             or the status is SCHEDULED
      */
     public Event(String id, EventDetails details, EventStatus status, Map&lt;String, AttendanceResponse&gt; responses) {
-<span class="fc" id="L43">        this(id, details, status, responses, null, null);</span>
-<span class="fc" id="L44">    }</span>
+<span class="fc" id="L62">        this(id, details, status, responses, null, null, List.of());</span>
+<span class="fc" id="L63">    }</span>
 
     /**
      * Validates every field and checks that responses match the invitees exactly.
@@ -49,31 +68,44 @@ public record Event(String id, EventDetails details, EventStatus status,
      * @throws ValidationException if a field is missing, the responses do not match the invitees,
      *                             or the room and time do not match the status
      */
-<span class="fc" id="L52">    public Event {</span>
-<span class="pc bpc" id="L53" title="1 of 4 branches missed.">        if (id == null || id.isBlank()) {</span>
-<span class="fc" id="L54">            throw new ValidationException(&quot;Event ID is required.&quot;);</span>
+<span class="fc" id="L71">    public Event {</span>
+<span class="pc bpc" id="L72" title="1 of 4 branches missed.">        if (id == null || id.isBlank()) {</span>
+<span class="fc" id="L73">            throw new ValidationException(&quot;Event ID is required.&quot;);</span>
         }
-<span class="pc bpc" id="L56" title="2 of 6 branches missed.">        if (details == null || status == null || responses == null) {</span>
-<span class="fc" id="L57">            throw new ValidationException(&quot;Event details, status, and responses are required.&quot;);</span>
+<span class="pc bpc" id="L75" title="2 of 6 branches missed.">        if (details == null || status == null || responses == null) {</span>
+<span class="fc" id="L76">            throw new ValidationException(&quot;Event details, status, and responses are required.&quot;);</span>
         }
-<span class="fc bfc" id="L59" title="All 2 branches covered.">        if (!responses.keySet().equals(Set.copyOf(details.inviteeIds()))</span>
+<span class="fc bfc" id="L78" title="All 2 branches covered.">        if (!responses.keySet().equals(Set.copyOf(details.inviteeIds()))</span>
                 // Not containsValue(null): immutable maps such as Map.of throw on a null argument.
-<span class="pc bpc" id="L61" title="1 of 2 branches missed.">                || responses.values().stream().anyMatch(Objects::isNull)) {</span>
-<span class="fc" id="L62">            throw new ValidationException(&quot;Event &quot; + id + &quot; must have exactly one response per invitee.&quot;);</span>
+<span class="pc bpc" id="L80" title="1 of 2 branches missed.">                || responses.values().stream().anyMatch(Objects::isNull)) {</span>
+<span class="fc" id="L81">            throw new ValidationException(&quot;Event &quot; + id + &quot; must have exactly one response per invitee.&quot;);</span>
         }
-<span class="fc bfc" id="L64" title="All 8 branches covered.">        if (status == EventStatus.SCHEDULED &amp;&amp; (roomId == null || roomId.isBlank() || slot == null)) {</span>
-<span class="fc" id="L65">            throw new ValidationException(&quot;Scheduled event &quot; + id + &quot; needs a room and a time.&quot;);</span>
+<span class="fc bfc" id="L83" title="All 8 branches covered.">        if (status == EventStatus.SCHEDULED &amp;&amp; (roomId == null || roomId.isBlank() || slot == null)) {</span>
+<span class="fc" id="L84">            throw new ValidationException(&quot;Scheduled event &quot; + id + &quot; needs a room and a time.&quot;);</span>
         }
-<span class="fc bfc" id="L67" title="All 6 branches covered.">        if (status != EventStatus.SCHEDULED &amp;&amp; (roomId != null || slot != null)) {</span>
-<span class="fc" id="L68">            throw new ValidationException(&quot;Only SCHEDULED events have a room and time; event &quot; + id + &quot; is &quot; + status + &quot;.&quot;);</span>
+<span class="fc bfc" id="L86" title="All 6 branches covered.">        if (status != EventStatus.SCHEDULED &amp;&amp; (roomId != null || slot != null)) {</span>
+<span class="fc" id="L87">            throw new ValidationException(&quot;Only SCHEDULED events have a room and time; event &quot; + id + &quot; is &quot; + status + &quot;.&quot;);</span>
         }
         // Copy in invitee order so listings follow the order the organizer entered.
-<span class="fc" id="L71">        Map&lt;String, AttendanceResponse&gt; ordered = new LinkedHashMap&lt;&gt;();</span>
-<span class="fc bfc" id="L72" title="All 2 branches covered.">        for (String invitee : details.inviteeIds()) {</span>
-<span class="fc" id="L73">            ordered.put(invitee, responses.get(invitee));</span>
-<span class="fc" id="L74">        }</span>
-<span class="fc" id="L75">        responses = Collections.unmodifiableMap(ordered);</span>
-<span class="fc" id="L76">    }</span>
+<span class="fc" id="L90">        Map&lt;String, AttendanceResponse&gt; ordered = new LinkedHashMap&lt;&gt;();</span>
+<span class="fc bfc" id="L91" title="All 2 branches covered.">        for (String invitee : details.inviteeIds()) {</span>
+<span class="fc" id="L92">            ordered.put(invitee, responses.get(invitee));</span>
+<span class="fc" id="L93">        }</span>
+<span class="fc" id="L94">        responses = Collections.unmodifiableMap(ordered);</span>
+
+<span class="pc bpc" id="L96" title="2 of 4 branches missed.">        if (history == null || history.stream().anyMatch(Objects::isNull)) {</span>
+<span class="nc" id="L97">            throw new ValidationException(&quot;Event history must be valid.&quot;);</span>
+        }
+
+<span class="fc bfc" id="L100" title="All 2 branches covered.">        for (ReschedulingHistoryEntry entry : history) {</span>
+<span class="fc bfc" id="L101" title="All 2 branches covered.">            if (!entry.responses().keySet().equals(Set.copyOf(details.inviteeIds()))) {</span>
+<span class="fc" id="L102">                throw new ValidationException(</span>
+                        &quot;Historical responses must match the event invitees.&quot;);
+            }
+<span class="fc" id="L105">        }</span>
+
+<span class="fc" id="L107">        history = List.copyOf(history);</span>
+<span class="fc" id="L108">    }</span>
 
     /**
      * Creates a new draft where every invitee's response is PENDING.
@@ -84,10 +116,10 @@ public record Event(String id, EventDetails details, EventStatus status,
      * @throws ValidationException if the ID is blank or the details are missing
      */
     public static Event draft(String id, EventDetails details) {
-<span class="fc bfc" id="L87" title="All 2 branches covered.">        if (details == null) {</span>
-<span class="fc" id="L88">            throw new ValidationException(&quot;Event details are required.&quot;);</span>
+<span class="fc bfc" id="L119" title="All 2 branches covered.">        if (details == null) {</span>
+<span class="fc" id="L120">            throw new ValidationException(&quot;Event details are required.&quot;);</span>
         }
-<span class="fc" id="L90">        return new Event(id, details, EventStatus.DRAFT, pending(details));</span>
+<span class="fc" id="L122">        return new Event(id, details, EventStatus.DRAFT, pending(details));</span>
     }
 
     /**
@@ -99,15 +131,15 @@ public record Event(String id, EventDetails details, EventStatus status,
      * @throws ValidationException if this event is not a draft or the details are missing
      */
     public Event withDetails(EventDetails newDetails) {
-<span class="fc bfc" id="L102" title="All 2 branches covered.">        if (status != EventStatus.DRAFT) {</span>
-<span class="fc" id="L103">            throw new ValidationException(&quot;Only DRAFT events can be edited; event &quot; + id + &quot; is &quot; + status + &quot;.&quot;);</span>
+<span class="fc bfc" id="L134" title="All 2 branches covered.">        if (status != EventStatus.DRAFT) {</span>
+<span class="fc" id="L135">            throw new ValidationException(&quot;Only DRAFT events can be edited; event &quot; + id + &quot; is &quot; + status + &quot;.&quot;);</span>
         }
-<span class="pc bpc" id="L105" title="1 of 2 branches missed.">        if (newDetails == null) {</span>
-<span class="nc" id="L106">            throw new ValidationException(&quot;Event details are required.&quot;);</span>
+<span class="pc bpc" id="L137" title="1 of 2 branches missed.">        if (newDetails == null) {</span>
+<span class="nc" id="L138">            throw new ValidationException(&quot;Event details are required.&quot;);</span>
         }
-<span class="fc" id="L108">        Map&lt;String, AttendanceResponse&gt; kept = pending(newDetails);</span>
-<span class="fc" id="L109">        kept.replaceAll((invitee, pending) -&gt; responses.getOrDefault(invitee, pending));</span>
-<span class="fc" id="L110">        return new Event(id, newDetails, status, kept);</span>
+<span class="fc" id="L140">        Map&lt;String, AttendanceResponse&gt; kept = pending(newDetails);</span>
+<span class="fc" id="L141">        kept.replaceAll((invitee, pending) -&gt; responses.getOrDefault(invitee, pending));</span>
+<span class="fc" id="L142">        return new Event(id, newDetails, status, kept, null, null, history);</span>
     }
 
     /**
@@ -120,13 +152,13 @@ public record Event(String id, EventDetails details, EventStatus status,
      * @throws ValidationException if this event is not a draft, or the room or time is missing
      */
     public Event schedule(String room, AvailabilityInterval time) {
-<span class="fc bfc" id="L123" title="All 2 branches covered.">        if (status == EventStatus.CANCELLED) {</span>
-<span class="fc" id="L124">            throw new ValidationException(&quot;Event &quot; + id + &quot; is CANCELLED and cannot be scheduled again.&quot;);</span>
+<span class="fc bfc" id="L155" title="All 2 branches covered.">        if (status == EventStatus.CANCELLED) {</span>
+<span class="fc" id="L156">            throw new ValidationException(&quot;Event &quot; + id + &quot; is CANCELLED and cannot be scheduled again.&quot;);</span>
         }
-<span class="fc bfc" id="L126" title="All 2 branches covered.">        if (status != EventStatus.DRAFT) {</span>
-<span class="fc" id="L127">            throw new ValidationException(&quot;Only DRAFT events can be scheduled; event &quot; + id + &quot; is &quot; + status + &quot;.&quot;);</span>
+<span class="fc bfc" id="L158" title="All 2 branches covered.">        if (status != EventStatus.DRAFT) {</span>
+<span class="fc" id="L159">            throw new ValidationException(&quot;Only DRAFT events can be scheduled; event &quot; + id + &quot; is &quot; + status + &quot;.&quot;);</span>
         }
-<span class="fc" id="L129">        return new Event(id, details, EventStatus.SCHEDULED, responses, room, time);</span>
+<span class="fc" id="L161">        return new Event(id, details, EventStatus.SCHEDULED, responses, room, time, history);</span>
     }
 
     /**
@@ -137,10 +169,10 @@ public record Event(String id, EventDetails details, EventStatus status,
      * @throws ValidationException if this event is not SCHEDULED
      */
     public Event cancel() {
-<span class="fc bfc" id="L140" title="All 2 branches covered.">        if (status != EventStatus.SCHEDULED) {</span>
-<span class="fc" id="L141">            throw new ValidationException(&quot;Only SCHEDULED events can be cancelled; event &quot; + id + &quot; is &quot; + status + &quot;.&quot;);</span>
+<span class="fc bfc" id="L172" title="All 2 branches covered.">        if (status != EventStatus.SCHEDULED) {</span>
+<span class="fc" id="L173">            throw new ValidationException(&quot;Only SCHEDULED events can be cancelled; event &quot; + id + &quot; is &quot; + status + &quot;.&quot;);</span>
         }
-<span class="fc" id="L143">        return new Event(id, details, EventStatus.CANCELLED, responses);</span>
+<span class="fc" id="L175">        return new Event(id, details, EventStatus.CANCELLED, responses, null, null, history);</span>
     }
 
     /**
@@ -155,25 +187,25 @@ public record Event(String id, EventDetails details, EventStatus status,
      *                             or the response is missing
      */
     public Event withResponse(String studentId, AttendanceResponse response) {
-<span class="fc bfc" id="L158" title="All 2 branches covered.">        if (status != EventStatus.SCHEDULED) {</span>
-<span class="fc" id="L159">            throw new ValidationException(</span>
+<span class="fc bfc" id="L190" title="All 2 branches covered.">        if (status != EventStatus.SCHEDULED) {</span>
+<span class="fc" id="L191">            throw new ValidationException(</span>
                     &quot;Only SCHEDULED events can have responses updated; event &quot;
                             + id + &quot; is &quot; + status + &quot;.&quot;);
         }
 
-<span class="fc bfc" id="L164" title="All 4 branches covered.">        if (studentId == null || !responses.containsKey(studentId)) {</span>
-<span class="fc" id="L165">            throw new ValidationException(</span>
+<span class="fc bfc" id="L196" title="All 4 branches covered.">        if (studentId == null || !responses.containsKey(studentId)) {</span>
+<span class="fc" id="L197">            throw new ValidationException(</span>
                     &quot;Student &quot; + studentId + &quot; is not an invitee of event &quot; + id + &quot;.&quot;);
         }
 
-<span class="fc bfc" id="L169" title="All 2 branches covered.">        if (response == null) {</span>
-<span class="fc" id="L170">            throw new ValidationException(&quot;Attendance response is required.&quot;);</span>
+<span class="fc bfc" id="L201" title="All 2 branches covered.">        if (response == null) {</span>
+<span class="fc" id="L202">            throw new ValidationException(&quot;Attendance response is required.&quot;);</span>
         }
 
-<span class="fc" id="L173">        Map&lt;String, AttendanceResponse&gt; updated = new LinkedHashMap&lt;&gt;(responses);</span>
-<span class="fc" id="L174">        updated.put(studentId, response);</span>
+<span class="fc" id="L205">        Map&lt;String, AttendanceResponse&gt; updated = new LinkedHashMap&lt;&gt;(responses);</span>
+<span class="fc" id="L206">        updated.put(studentId, response);</span>
 
-<span class="fc" id="L176">        return new Event(id, details, status, updated, roomId, slot);</span>
+<span class="fc" id="L208">        return new Event(id, details, status, updated, roomId, slot, history);</span>
     }
 
     /**
@@ -183,9 +215,48 @@ public record Event(String id, EventDetails details, EventStatus status,
      * @return responses keyed by invitee ID
      */
     private static Map&lt;String, AttendanceResponse&gt; pending(EventDetails details) {
-<span class="fc" id="L186">        Map&lt;String, AttendanceResponse&gt; responses = new LinkedHashMap&lt;&gt;();</span>
-<span class="fc" id="L187">        details.inviteeIds().forEach(invitee -&gt; responses.put(invitee, AttendanceResponse.PENDING));</span>
-<span class="fc" id="L188">        return responses;</span>
+<span class="fc" id="L218">        Map&lt;String, AttendanceResponse&gt; responses = new LinkedHashMap&lt;&gt;();</span>
+<span class="fc" id="L219">        details.inviteeIds().forEach(invitee -&gt; responses.put(invitee, AttendanceResponse.PENDING));</span>
+<span class="fc" id="L220">        return responses;</span>
     }
+
+
+    /**
+     * Returns a replacement plan while preserving the previous
+     * reservation and responses in rescheduling history.
+     *
+     * @param room the replacement room
+     * @param time the replacement date and time
+     * @return the rescheduled event
+     */
+    public Event reschedule(String room, AvailabilityInterval time) {
+<span class="fc bfc" id="L233" title="All 2 branches covered.">        if (status != EventStatus.SCHEDULED) {</span>
+<span class="fc" id="L234">            throw new ValidationException(</span>
+                    &quot;Only SCHEDULED events can be rescheduled.&quot;);
+        }
+
+<span class="pc bpc" id="L238" title="3 of 6 branches missed.">        if (room == null || room.isBlank() || time == null) {</span>
+<span class="nc" id="L239">            throw new ValidationException(</span>
+                    &quot;A replacement room and time are required.&quot;);
+        }
+
+<span class="fc bfc" id="L243" title="All 4 branches covered.">        if (roomId.equals(room) &amp;&amp; slot.equals(time)) {</span>
+<span class="fc" id="L244">            throw new ValidationException(</span>
+                    &quot;The replacement must differ from the current plan.&quot;);
+        }
+
+<span class="fc" id="L248">        List&lt;ReschedulingHistoryEntry&gt; updatedHistory =</span>
+                new ArrayList&lt;&gt;(history);
+
+<span class="fc" id="L251">        updatedHistory.add(</span>
+                new ReschedulingHistoryEntry(roomId, slot, responses));
+
+        Map&lt;String, AttendanceResponse&gt; updatedResponses =
+<span class="fc bfc" id="L255" title="All 2 branches covered.">                slot.equals(time) ? responses : pending(details);</span>
+
+<span class="fc" id="L257">        return new Event(id, details, EventStatus.SCHEDULED,</span>
+                updatedResponses, room, time, updatedHistory);
+    }
+
 }
 </pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.12.202403310830</span></div></body></html>

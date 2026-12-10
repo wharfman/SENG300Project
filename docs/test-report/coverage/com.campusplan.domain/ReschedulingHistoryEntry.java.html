@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ReschedulingHistoryEntry.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">CampusPlan</a> &gt; <a href="index.source.html" class="el_package">com.campusplan.domain</a> &gt; <span class="el_source">ReschedulingHistoryEntry.java</span></div><h1>ReschedulingHistoryEntry.java</h1><pre class="source lang-java linenums">
+/*
+ * ReschedulingHistoryEntry.java
+ *
+ * Read-only snapshot of an event's previous reservation
+ * and attendance responses (CR-02).
+ */
+package com.campusplan.domain;
+
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * Stores the previous plan and responses of a rescheduled event.
+ *
+ * @param roomId    previous reserved room
+ * @param slot      previous reserved date and time
+ * @param responses previous attendance responses
+ */
+public record ReschedulingHistoryEntry(
+        String roomId,
+        AvailabilityInterval slot,
+        Map&lt;String, AttendanceResponse&gt; responses) {
+
+<span class="fc" id="L27">    public ReschedulingHistoryEntry {</span>
+<span class="pc bpc" id="L28" title="2 of 4 branches missed.">        if (roomId == null || roomId.isBlank()) {</span>
+<span class="nc" id="L29">            throw new ValidationException(&quot;Previous room ID is required.&quot;);</span>
+        }
+
+<span class="pc bpc" id="L32" title="2 of 4 branches missed.">        if (slot == null || responses == null) {</span>
+<span class="nc" id="L33">            throw new ValidationException(</span>
+                    &quot;Previous time and responses are required.&quot;);
+        }
+
+<span class="fc bfc" id="L37" title="All 2 branches covered.">        if (responses.values().stream().anyMatch(Objects::isNull)) {</span>
+<span class="fc" id="L38">            throw new ValidationException(</span>
+                    &quot;Previous attendance responses cannot be null.&quot;);
+        }
+
+<span class="fc" id="L42">        responses = Collections.unmodifiableMap(</span>
+                new LinkedHashMap&lt;&gt;(responses));
+<span class="fc" id="L44">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.12.202403310830</span></div></body></html>

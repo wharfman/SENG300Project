@@ -1,48 +1,57 @@
 GROUP,PACKAGE,CLASS,INSTRUCTION_MISSED,INSTRUCTION_COVERED,BRANCH_MISSED,BRANCH_COVERED,LINE_MISSED,LINE_COVERED,COMPLEXITY_MISSED,COMPLEXITY_COVERED,METHOD_MISSED,METHOD_COVERED
 CampusPlan,com.campusplan.ui,CorruptDataPrompt,6,77,0,6,2,19,0,6,0,3
-CampusPlan,com.campusplan.ui,CampusPlanCli,35,1720,12,113,6,325,11,109,0,48
-CampusPlan,com.campusplan.persistence,JsonDataStore.DataFileJson,0,18,0,0,0,1,0,1,0,1
-CampusPlan,com.campusplan.persistence,JsonDataStore.EventJson,0,39,0,0,0,1,0,1,0,1
+CampusPlan,com.campusplan.ui,CampusPlanCli,44,2442,16,168,8,460,15,153,0,64
+CampusPlan,com.campusplan.persistence,JsonDataStore.DataFileJson,0,21,0,0,0,1,0,1,0,1
+CampusPlan,com.campusplan.persistence,JsonDataStore.EventJson,0,42,0,0,0,1,0,1,0,1
 CampusPlan,com.campusplan.persistence,JsonDataStore.AvailabilityJson,0,9,0,0,0,1,0,1,0,1
+CampusPlan,com.campusplan.persistence,InMemoryClosureRepository,0,34,0,0,0,8,0,5,0,5
 CampusPlan,com.campusplan.persistence,InMemoryAvailabilityRepository,6,28,0,0,2,6,1,4,1,4
 CampusPlan,com.campusplan.persistence,JsonRoomRepository.new TypeReference() {...},0,3,0,0,0,1,0,1,0,1
 CampusPlan,com.campusplan.persistence,JsonDataStore.IntervalJson,0,12,0,0,0,1,0,1,0,1
 CampusPlan,com.campusplan.persistence,JsonRoomRepository,23,106,1,9,5,25,1,10,0,6
 CampusPlan,com.campusplan.persistence,StorageException,0,9,0,0,0,4,0,2,0,2
+CampusPlan,com.campusplan.persistence,JsonDataStore.ReschedulingHistoryJson,0,12,0,0,0,1,0,1,0,1
 CampusPlan,com.campusplan.persistence,JsonDataStore.new StudentRepository() {...},0,38,0,0,0,7,0,5,0,5
 CampusPlan,com.campusplan.persistence,InMemoryStudentRepository,6,28,0,0,2,6,1,4,1,4
-CampusPlan,com.campusplan.persistence,JsonDataStore.new AvailabilityRepository() {...},0,38,0,0,0,7,0,5,0,5
 CampusPlan,com.campusplan.persistence,JsonDataStore.new EventRepository() {...},0,38,0,0,0,7,0,5,0,5
-CampusPlan,com.campusplan.persistence,JsonDataStore.Contents,0,15,0,0,0,1,0,1,0,1
-CampusPlan,com.campusplan.persistence,JsonDataStore,70,806,9,49,14,149,9,51,0,31
+CampusPlan,com.campusplan.persistence,JsonDataStore.new AvailabilityRepository() {...},0,38,0,0,0,7,0,5,0,5
+CampusPlan,com.campusplan.persistence,JsonDataStore.new ClosureRepository() {...},0,38,0,0,0,7,0,5,0,5
+CampusPlan,com.campusplan.persistence,JsonDataStore.Contents,0,18,0,0,0,1,0,1,0,1
+CampusPlan,com.campusplan.persistence,JsonDataStore,78,1127,9,75,15,212,9,73,0,40
+CampusPlan,com.campusplan.persistence,JsonDataStore.ClosureJson,0,9,0,0,0,1,0,1,0,1
 CampusPlan,com.campusplan.persistence,InMemoryEventRepository,6,28,0,0,2,6,1,4,1,4
 CampusPlan,com.campusplan.application,RosterExportService,0,129,0,10,0,23,0,9,0,4
 CampusPlan,com.campusplan.application,EventService,7,229,3,17,1,43,3,24,0,17
 CampusPlan,com.campusplan.application,StudentService,4,216,2,14,0,38,2,20,0,14
 CampusPlan,com.campusplan.application,SeedLoader.new SeedLoader() {...},7,5,0,0,2,2,2,2,2,2
 CampusPlan,com.campusplan.application,RoomService,0,44,0,6,0,11,0,7,0,4
+CampusPlan,com.campusplan.application,ClosureService,2,222,1,11,0,37,1,19,0,14
 CampusPlan,com.campusplan.application,SeedLoader,0,5,0,0,0,1,0,1,0,1
 CampusPlan,com.campusplan.application,AvailabilityService,1,269,2,12,0,46,2,23,0,18
-CampusPlan,com.campusplan,Main,163,0,6,0,34,0,7,0,4,0
+CampusPlan,com.campusplan,Main,175,0,6,0,35,0,7,0,4,0
 CampusPlan,com.campusplan,Main.new SeedLoader() {...},50,0,4,0,12,0,6,0,4,0
-CampusPlan,com.campusplan.application.scheduling,Schedule,0,44,0,4,0,8,0,6,0,4
-CampusPlan,com.campusplan.application.scheduling,SchedulingService,2,670,1,39,0,129,1,43,0,24
+CampusPlan,com.campusplan.application.scheduling,Schedule,0,70,0,6,0,13,0,9,0,6
+CampusPlan,com.campusplan.application.scheduling,SchedulingService,12,1083,4,82,2,212,4,77,0,38
 CampusPlan,com.campusplan.application.scheduling,AvailabilityRule,0,25,0,2,0,4,0,3,0,2
 CampusPlan,com.campusplan.application.scheduling,FeatureRule,0,34,0,4,0,8,0,5,0,3
 CampusPlan,com.campusplan.application.scheduling,RoomFreeRule,0,32,0,0,0,6,0,4,0,4
 CampusPlan,com.campusplan.application.scheduling,Suggestion,0,28,0,0,0,5,0,2,0,2
+CampusPlan,com.campusplan.application.scheduling,RoomOpenRule,0,36,0,2,0,4,0,5,0,4
 CampusPlan,com.campusplan.application.scheduling,NoConflictRule,0,35,0,4,0,8,0,5,0,3
 CampusPlan,com.campusplan.application.scheduling,SuggestionResult,0,15,0,0,0,3,0,1,0,1
 CampusPlan,com.campusplan.application.scheduling,CapacityRule,0,20,0,2,0,5,0,3,0,2
+CampusPlan,com.campusplan.application.scheduling,ReplacementPreview,0,33,0,2,0,5,0,3,0,2
 CampusPlan,com.campusplan.application.command,CommandHistory,0,93,0,8,0,24,0,10,0,6
 CampusPlan,com.campusplan.application.command,SaveRecordCommand,0,73,0,2,0,16,0,7,0,6
 CampusPlan,com.campusplan.domain,Student,0,93,0,22,0,19,0,14,0,3
 CampusPlan,com.campusplan.domain,EventStatus,0,21,0,0,0,4,0,1,0,1
 CampusPlan,com.campusplan.domain,Room,0,73,0,18,0,13,0,11,0,2
 CampusPlan,com.campusplan.domain,AvailabilityInterval,0,173,2,42,0,21,2,27,0,7
-CampusPlan,com.campusplan.domain,Event,5,326,5,45,1,49,5,30,0,10
+CampusPlan,com.campusplan.domain,Event,15,460,10,62,3,66,10,38,0,12
 CampusPlan,com.campusplan.domain,AttendanceResponse,0,21,0,0,0,4,0,1,0,1
 CampusPlan,com.campusplan.domain,RoomFeature,0,21,0,0,0,4,0,1,0,1
 CampusPlan,com.campusplan.domain,ValidationException,0,4,0,0,0,2,0,1,0,1
+CampusPlan,com.campusplan.domain,RoomClosures,2,130,2,10,0,20,2,10,0,6
 CampusPlan,com.campusplan.domain,Availability,7,222,3,21,2,34,3,16,0,7
 CampusPlan,com.campusplan.domain,EventDetails,2,200,1,41,0,36,1,24,0,4
+CampusPlan,com.campusplan.domain,ReschedulingHistoryEntry,10,38,4,6,2,7,4,2,0,1

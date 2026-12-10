@@ -1,0 +1,162 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ClosureService.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">CampusPlan</a> &gt; <a href="index.source.html" class="el_package">com.campusplan.application</a> &gt; <span class="el_source">ClosureService.java</span></div><h1>ClosureService.java</h1><pre class="source lang-java linenums">/*
+ * ClosureService.java
+ *
+ * Application-layer service for the room closure workflows (CR-01): add, remove and
+ * list closures, and find the scheduled events a closure affects.
+ */
+package com.campusplan.application;
+
+import com.campusplan.application.command.CommandHistory;
+import com.campusplan.application.command.SaveRecordCommand;
+import com.campusplan.domain.AvailabilityInterval;
+import com.campusplan.domain.Event;
+import com.campusplan.domain.EventStatus;
+import com.campusplan.domain.Room;
+import com.campusplan.domain.RoomClosures;
+import com.campusplan.domain.ValidationException;
+import com.campusplan.persistence.ClosureRepository;
+import com.campusplan.persistence.EventRepository;
+import com.campusplan.persistence.RoomRepository;
+
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * Room closure operations used by the user interface. Interval rules are checked by
+ * {@link AvailabilityInterval} and the duplicate and removal rules by {@link RoomClosures}; this class
+ * adds the check that the room exists. A rejected operation leaves storage unchanged. Every change goes
+ * through a {@link CommandHistory}, so it can be undone and redone (FR-08).
+ *
+ * &lt;p&gt;Closures never change events. Their effect on scheduling, acceptance and the NEEDS_REPLAN flag is
+ * applied by {@link com.campusplan.application.scheduling.SchedulingService}.
+ */
+public class ClosureService {
+
+    /** Where closures are stored. */
+    private final ClosureRepository repository;
+
+    /** The room catalogue, to check a room exists. */
+    private final RoomRepository rooms;
+
+    /** Where events are stored, to find the events a closure affects. */
+    private final EventRepository events;
+
+    /** Runs every change so it can be undone and redone. */
+    private final CommandHistory history;
+
+    /**
+     * Creates a service over the given storage that records its changes in a shared history.
+     *
+     * @param repository closure storage
+     * @param rooms      the room catalogue
+     * @param events     event storage
+     * @param history    undo and redo history shared by every service in the session
+     */
+    public ClosureService(ClosureRepository repository, RoomRepository rooms, EventRepository events,
+<span class="fc" id="L59">                          CommandHistory history) {</span>
+<span class="fc" id="L60">        this.repository = repository;</span>
+<span class="fc" id="L61">        this.rooms = rooms;</span>
+<span class="fc" id="L62">        this.events = events;</span>
+<span class="fc" id="L63">        this.history = history;</span>
+<span class="fc" id="L64">    }</span>
+
+    /**
+     * Closes a room for a time. Overlapping closures of the same room are kept separately.
+     *
+     * @param roomId the room ID as entered
+     * @param date   date of the closure
+     * @param start  start time
+     * @param end    end time
+     * @return the stored closure
+     * @throws ValidationException if no room has the ID, the interval is invalid, or exactly this closure exists
+     */
+    public AvailabilityInterval add(String roomId, LocalDate date, LocalTime start, LocalTime end) {
+<span class="fc" id="L77">        String id = room(roomId).id();</span>
+<span class="fc" id="L78">        AvailabilityInterval closure = new AvailabilityInterval(date, start, end);</span>
+<span class="fc" id="L79">        Optional&lt;RoomClosures&gt; stored = repository.findByRoomId(id);</span>
+<span class="fc" id="L80">        RoomClosures updated = stored.orElseGet(() -&gt; RoomClosures.empty(id)).with(closure);</span>
+<span class="fc" id="L81">        String description = &quot;Close &quot; + id + &quot; on &quot; + describe(closure);</span>
+<span class="fc bfc" id="L82" title="All 2 branches covered.">        if (stored.isEmpty()) {</span>
+<span class="fc" id="L83">            history.run(SaveRecordCommand.create(description, updated, repository::save,</span>
+<span class="fc" id="L84">                    c -&gt; repository.delete(c.roomId())));</span>
+        } else {
+<span class="fc" id="L86">            history.run(SaveRecordCommand.replace(description, stored.get(), updated, repository::save));</span>
+        }
+<span class="fc" id="L88">        return closure;</span>
+    }
+
+    /**
+     * Removes exactly one closure. Other closures of the room, even overlapping ones, stay.
+     *
+     * @param roomId the room ID as entered
+     * @param date   date of the closure
+     * @param start  start time it was added with
+     * @param end    end time it was added with
+     * @return the removed closure
+     * @throws ValidationException if no room has the ID, the interval is invalid, or the room has no such closure
+     */
+    public AvailabilityInterval remove(String roomId, LocalDate date, LocalTime start, LocalTime end) {
+<span class="fc" id="L102">        String id = room(roomId).id();</span>
+<span class="fc" id="L103">        AvailabilityInterval closure = new AvailabilityInterval(date, start, end);</span>
+<span class="fc" id="L104">        RoomClosures stored = repository.findByRoomId(id).orElseGet(() -&gt; RoomClosures.empty(id));</span>
+<span class="fc" id="L105">        RoomClosures updated = stored.without(closure);</span>
+<span class="fc" id="L106">        history.run(SaveRecordCommand.replace(&quot;Reopen &quot; + id + &quot; on &quot; + describe(closure), stored, updated,</span>
+<span class="fc" id="L107">                repository::save));</span>
+<span class="fc" id="L108">        return closure;</span>
+    }
+
+    /**
+     * Every room's closures.
+     *
+     * @return closures by room ID, each room's sorted by date, start and end; rooms with none are left out
+     */
+    public List&lt;RoomClosures&gt; list() {
+<span class="fc" id="L117">        return repository.findAll().stream()</span>
+<span class="fc bfc" id="L118" title="All 2 branches covered.">                .filter(c -&gt; !c.intervals().isEmpty())</span>
+<span class="fc" id="L119">                .sorted(Comparator.comparing(RoomClosures::roomId))</span>
+<span class="fc" id="L120">                .toList();</span>
+    }
+
+    /**
+     * The SCHEDULED events in a room whose time overlaps a closure, whether or not the closure is stored.
+     *
+     * @param roomId  ID of the room
+     * @param closure the closed time
+     * @return the affected events, in stored order
+     */
+    public List&lt;Event&gt; affectedEvents(String roomId, AvailabilityInterval closure) {
+<span class="fc" id="L131">        return events.findAll().stream()</span>
+<span class="fc bfc" id="L132" title="All 4 branches covered.">                .filter(e -&gt; e.status() == EventStatus.SCHEDULED &amp;&amp; e.roomId().equals(roomId)</span>
+<span class="fc bfc" id="L133" title="All 2 branches covered.">                        &amp;&amp; e.slot().overlaps(closure))</span>
+<span class="fc" id="L134">                .toList();</span>
+    }
+
+    /**
+     * Looks up a room, ignoring surrounding whitespace in the ID.
+     *
+     * @param roomId the room ID as entered
+     * @return the room
+     * @throws ValidationException if no room has the ID
+     */
+    public Room room(String roomId) {
+<span class="pc bpc" id="L145" title="1 of 2 branches missed.">        String trimmed = roomId == null ? &quot;&quot; : roomId.trim();</span>
+<span class="fc" id="L146">        return rooms.findAll().stream()</span>
+<span class="fc" id="L147">                .filter(r -&gt; r.id().equals(trimmed))</span>
+<span class="fc" id="L148">                .findFirst()</span>
+<span class="fc" id="L149">                .orElseThrow(() -&gt; new ValidationException(&quot;No room with ID &quot; + trimmed + &quot;.&quot;));</span>
+    }
+
+    /**
+     * Formats a closure as {@code 2026-11-02 14:00-16:00}.
+     *
+     * @param closure the closure
+     * @return the display text
+     */
+    private static String describe(AvailabilityInterval closure) {
+<span class="fc" id="L159">        return closure.date() + &quot; &quot; + closure.start() + &quot;-&quot; + closure.end();</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.12.202403310830</span></div></body></html>

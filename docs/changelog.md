@@ -4,13 +4,13 @@ All notable changes to CampusPlan, by release. Each entry links the GitHub issue
 
 Only FR-06 and FR-07 were tracked as GitHub issues in P2. FR-04, FR-05 and FR-08 were tracked through their pull requests only, so those entries link the pull request.
 
-## [Unreleased] - P3
+## [p3] - 2026-12-09
 
 ### Added
 
 - **CR-01 (FR-09) Room closures.** Options 21, 22 and 23 add, remove and list room closures, using the same date and time rules as availability. An exact duplicate is rejected; overlapping closures are kept separately and block their combined time. Adding a closure names the scheduled events that now need a replan, and removing one names those that no longer do. Adding and removing can be undone and redone. New classes: `RoomClosures`, `ClosureRepository`, `InMemoryClosureRepository`, `ClosureService` and `RoomOpenRule`.
 - **NEEDS_REPLAN flag.** A scheduled event whose room is closed during its time is shown as `SCHEDULED NEEDS_REPLAN` in the event list, and its view names the closures. The flag is worked out from the current closures and never saved, so it clears when the last overlapping closure is removed or the event is cancelled. The event keeps its status, room, time and responses.
-- **Tests.** `RoomClosuresTest`, `RoomOpenRuleTest`, `SchedulingServiceClosureTest`, `ClosureServiceTest`, `JsonDataStoreMigrationTest` and `CampusPlanCliClosureAcceptanceTest` (479 tests in total).
+- **Tests.** `RoomClosuresTest`, `RoomOpenRuleTest`, `SchedulingServiceClosureTest`, `ClosureServiceTest`, `JsonDataStoreMigrationTest` and `CampusPlanCliClosureAcceptanceTest` (73 new tests).
 - **Documents.** `requirements-p3.md` with the CR-01 change-impact analysis, use cases UC-14 to UC-16, acceptance criteria AC-14 to AC-16, migration approach and ADR-006.
 - **CR-02 (FR-10) Replacement plans.** Option 24 provides replacement suggestions for scheduled events using their original planning constraints. The current reservation is excluded, and only the event's own reservation and accepted commitments are ignored during replacement evaluation. All other conflicts and closures still apply. Issue [#15](https://github.com/wharfman/SENG300Project/issues/15).
 - **Replacement preview and confirmation.** The organizer can review the original and proposed reservation, eligible students, students losing eligibility and attendance responses that would reset. Confirmation requires `YES` and revalidates the replacement. Discarded or rejected previews leave the original event unchanged.

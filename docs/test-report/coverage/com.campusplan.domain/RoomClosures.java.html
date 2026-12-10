@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>RoomClosures.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">CampusPlan</a> &gt; <a href="index.source.html" class="el_package">com.campusplan.domain</a> &gt; <span class="el_source">RoomClosures.java</span></div><h1>RoomClosures.java</h1><pre class="source lang-java linenums">/*
+ * RoomClosures.java
+ *
+ * Domain model for every time one room is closed, with the rules that exact
+ * duplicates are rejected and overlapping closures are kept separately.
+ */
+package com.campusplan.domain;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+
+/**
+ * The times a room is closed (CR-01). Each closure follows the availability rules
+ * ({@link AvailabilityInterval}). Unlike {@link Availability}, overlapping closures are not merged:
+ * each one is kept so it can be removed on its own, and together they block the union of their times.
+ *
+ * &lt;p&gt;Instances are immutable; adding or removing a closure returns a new instance.
+ *
+ * @param roomId    ID of the closed room, never blank
+ * @param intervals the closures, sorted by date, start and end, with no exact duplicates
+ */
+public record RoomClosures(String roomId, List&lt;AvailabilityInterval&gt; intervals) {
+
+    /**
+     * Validates the room ID and sorts the closures.
+     *
+     * @throws ValidationException if the room ID is blank or the same closure appears twice
+     */
+<span class="fc" id="L30">    public RoomClosures {</span>
+<span class="pc bpc" id="L31" title="1 of 4 branches missed.">        if (roomId == null || roomId.isBlank()) {</span>
+<span class="fc" id="L32">            throw new ValidationException(&quot;Room ID is required.&quot;);</span>
+        }
+<span class="pc bpc" id="L34" title="1 of 2 branches missed.">        intervals = intervals == null ? List.of() : intervals.stream().sorted().toList();</span>
+<span class="fc bfc" id="L35" title="All 2 branches covered.">        if (new HashSet&lt;&gt;(intervals).size() != intervals.size()) {</span>
+<span class="fc" id="L36">            throw new ValidationException(&quot;Room &quot; + roomId + &quot; has the same closure more than once.&quot;);</span>
+        }
+<span class="fc" id="L38">    }</span>
+
+    /**
+     * Creates closures for a room that is never closed.
+     *
+     * @param roomId ID of the room
+     * @return closures with no intervals
+     */
+    public static RoomClosures empty(String roomId) {
+<span class="fc" id="L47">        return new RoomClosures(roomId, List.of());</span>
+    }
+
+    /**
+     * Returns a copy with the given closure added. Overlapping closures are kept separately.
+     *
+     * @param closure the time the room is closed
+     * @return the updated closures
+     * @throws ValidationException if exactly this closure already exists
+     */
+    public RoomClosures with(AvailabilityInterval closure) {
+<span class="fc bfc" id="L58" title="All 2 branches covered.">        if (intervals.contains(closure)) {</span>
+<span class="fc" id="L59">            throw new ValidationException(roomId + &quot; is already closed on &quot; + describe(closure) + &quot;.&quot;);</span>
+        }
+<span class="fc" id="L61">        List&lt;AvailabilityInterval&gt; added = new ArrayList&lt;&gt;(intervals);</span>
+<span class="fc" id="L62">        added.add(closure);</span>
+<span class="fc" id="L63">        return new RoomClosures(roomId, added);</span>
+    }
+
+    /**
+     * Returns a copy with exactly the given closure removed. Other closures, even overlapping ones, stay.
+     *
+     * @param closure the closure to remove, with the same date and times it was added with
+     * @return the updated closures
+     * @throws ValidationException if no closure has exactly these values
+     */
+    public RoomClosures without(AvailabilityInterval closure) {
+<span class="fc bfc" id="L74" title="All 2 branches covered.">        if (!intervals.contains(closure)) {</span>
+<span class="fc" id="L75">            throw new ValidationException(roomId + &quot; has no closure on &quot; + describe(closure) + &quot;.&quot;);</span>
+        }
+<span class="fc" id="L77">        List&lt;AvailabilityInterval&gt; remaining = new ArrayList&lt;&gt;(intervals);</span>
+<span class="fc" id="L78">        remaining.remove(closure);</span>
+<span class="fc" id="L79">        return new RoomClosures(roomId, remaining);</span>
+    }
+
+    /**
+     * The closures that share at least one minute with the given time. Adjacent closures do not count.
+     *
+     * @param slot the time to check
+     * @return the overlapping closures, sorted; empty if the room is open for the whole slot
+     */
+    public List&lt;AvailabilityInterval&gt; overlapping(AvailabilityInterval slot) {
+<span class="fc" id="L89">        return intervals.stream().filter(slot::overlaps).toList();</span>
+    }
+
+    /**
+     * Formats a closure for messages, such as {@code 2026-11-02 14:00-16:00}.
+     *
+     * @param closure the closure to describe
+     * @return the date and times
+     */
+    private static String describe(AvailabilityInterval closure) {
+<span class="fc" id="L99">        return closure.date() + &quot; &quot; + closure.start() + &quot;-&quot; + closure.end();</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.12.202403310830</span></div></body></html>
